@@ -64,6 +64,20 @@ python popup_watch.py --no-push          # ปิดการส่งทั้�
 — หมายเหตุ: ถ้าอยากให้แจ้งเตือนถึงมือถือแม้ **ปิดคอม** ใช้ทางของ cloud:
 gateway ส่ง `POST /cloud/events` → `cloud/notify.py` ยิง Discord ตาม `NOTIFY_KINDS`
 
+## ดูว่าบอร์ดไหนต่อ Wi-Fi อยู่ (`board_watch.py`)
+
+หน้าต่างเล็ก ๆ ที่บอกว่ามีบอร์ดไหนส่งข้อมูลเข้ามาแล้วบ้าง (node + gateway)
+ถ้ายังไม่มีบอร์ดไหนออนไลน์ จะเด้งป๊อปเตือนพร้อมเสียง และบอกว่าบอร์ดไหนเงียบไปนานเท่าไร
+
+```bash
+python board_watch.py                 # หน้าต่างอัปเดตทุก 3 วิ
+python board_watch.py --once          # พิมพ์ครั้งเดียว (exit 1 ถ้าไม่มีบอร์ดออนไลน์)
+python board_watch.py --no-popup      # ไม่เด้งกล่อง แค่หัวเรื่องสีแดง
+python board_watch.py --always-on-top --alert-every 30
+```
+
+เปิดพร้อมทั้งระบบได้ด้วย `python run.py --status` (มี `--panel` เพิ่มแผง E-stop)
+
 ## ค่าที่ตั้งได้
 
 | ตัวแปร | ค่าเริ่มต้น | ความหมาย |

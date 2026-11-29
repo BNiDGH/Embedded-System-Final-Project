@@ -8,6 +8,7 @@
     python run.py                  # cloud + AI + dashboard
     python run.py --open           # เปิดเบราว์เซอร์ที่ dashboard ให้ด้วย
     python run.py --panel          # เปิดแผงแจ้งเตือน/E-stop ในหน้าต่างเดียวกัน
+    python run.py --status         # เปิดหน้าต่างบอกว่าบอร์ดไหนต่อ Wi-Fi อยู่
     python run.py --minutes 10     # หยุดเองหลัง 10 นาที
 
 log ของแต่ละชั้นอยู่ที่ logs/cloud.log, logs/ai.log, logs/dashboard.log
@@ -113,6 +114,8 @@ def main():
     ap.add_argument("--open", action="store_true", help="เปิด dashboard ในเบราว์เซอร์เมื่อพร้อม")
     ap.add_argument("--panel", action="store_true", help="เปิด popup_watch.py (แผงแจ้งเตือน + E-stop)")
     ap.add_argument("--minutes", type=float, default=0, help="หยุดเองหลัง N นาที (0 = จนกด Ctrl+C)")
+    ap.add_argument("--status", action="store_true",
+                    help="เปิด board_watch.py: หน้าต่างบอกว่าบอร์ดไหนต่อ Wi-Fi อยู่")
     ap.add_argument("--no-dashboard", action="store_true", help="ไม่เปิด dashboard (เฉพาะ cloud + AI)")
     a = ap.parse_args()
 
@@ -125,16 +128,16 @@ def main():
     print("  [ok] 8000, 8001, 8080 ว่าง")
 
     env = dict(os.environ)
-    procs, logs = [], []
+    procs, logs = [], []  # procs: (ชื่อ, Popen) เพื่อจับคู่ log ได้ถูกตัว
     try:
         p, lg = spawn("cloud", "app.py", [], BASE / "cloud", env)
-        procs.append(p); logs.append(lg)
+        procs.append(("cloud", p)); logs.append(lg)
         if not wait_http("cloud", CLOUD + "/health", lambda d: d.get("ok"), p, READY["cloud"]):
             print(tail(LOGS / "cloud.log"))
             return 1
 
         p, lg = spawn("ai", "app.py", [], BASE / "ai", env)
-        procs.append(p); logs.append(lg)
+        procs.append(("ai", p)); logs.append(lg)
         info = wait_http("ai", AI + "/health", lambda d: "backend" in d, p, READY["ai"])
         if not info:
             print(tail(LOGS / "ai.log"))
@@ -143,7 +146,7 @@ def main():
 
         if not a.no_dashboard:
             p, lg = spawn("dashboard", "server.py", [], BASE / "web_dashboard", env)
-            procs.append(p); logs.append(lg)
+            procs.append(("dashboard", p)); logs.append(lg)
             if not wait_http("dashboard", DASH + "/api/state", lambda d: isinstance(d, dict), p,
                              READY["dashboard"]):
                 print(tail(LOGS / "dashboard.log"))
@@ -152,12 +155,23 @@ def main():
         if a.panel:
             # แผงแจ้งเตือนเป็น GUI: เปิดหลัง cloud พร้อมแล้วเท่านั้น
             p, lg = spawn("panel", "popup_watch.py", ["--cloud", CLOUD], BASE / "web_dashboard", env)
-            procs.append(p); logs.append(lg)
+            procs.append(("panel", p)); logs.append(lg)
             time.sleep(2)
             if p.poll() is not None:
                 print("  [!!] แผงแจ้งเตือนปิดเอง (exit %s) — ดู logs/panel.log" % p.returncode)
                 return 1
             print("  [ok] แผงแจ้งเตือนเปิดอยู่")
+
+        if a.status:
+            # หน้าต่างบอกบอร์ดที่ต่อ Wi-Fi (เด้งป๊อปเตือนเมื่อยังไม่มีบอร์ดไหนออนไลน์)
+            p, lg = spawn("status", "board_watch.py", ["--cloud", CLOUD],
+                          BASE / "web_dashboard", env)
+            procs.append(("status", p)); logs.append(lg)
+            time.sleep(2)
+            if p.poll() is not None:
+                print("  [!!] หน้าต่างสถานะบอร์ดปิดเอง (exit %s) — ดู logs/status.log" % p.returncode)
+                return 1
+            print("  [ok] หน้าต่างสถานะบอร์ดเปิดอยู่")
 
         print("\ncloud     : %s" % CLOUD)
         print("AI        : %s/health" % AI)
@@ -171,9 +185,9 @@ def main():
         started = time.time()
         while True:
             time.sleep(5)
-            for proc, name in zip(procs, ("cloud", "ai", "dashboard", "panel")):
+            for name, proc in procs:
                 if proc.poll() is not None:
-                    if name == "node" or name == "panel":
+                    if name in ("panel", "status"):  # GUI: ผู้ใช้อาจปิดเองได้
                         continue
                     print("\n[!!] %s หยุดเอง (exit %s) — log ล่าสุด:" % (name, proc.returncode))
                     print(tail(LOGS / ("%s.log" % name)))
@@ -197,7 +211,7 @@ def main():
         print("\nกด Ctrl+C — ปิดทั้งหมด")
         return 0
     finally:
-        for p in reversed(procs):
+        for _, p in reversed(procs):
             kill_tree(p)
         for lg in logs:
             lg.close()
