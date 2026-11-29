@@ -30,6 +30,10 @@
       <span class="ico" aria-hidden="true">📊</span>
       <span class="nav-text"><strong>ภาพรวมระบบ</strong><small>เซนเซอร์ · พัดลม · servo</small></span>
     </a>
+    <a class="nav-btn" href="#/cloud" data-page="cloud">
+      <span class="ico" aria-hidden="true">☁️</span>
+      <span class="nav-text"><strong>คลาวด์</strong><small>ที่เก็บข้อมูล · คิว · latency</small></span>
+    </a>
     <a class="nav-btn" href="#/raw" data-page="raw">
       <span class="ico" aria-hidden="true">📡</span>
       <span class="nav-text"><strong>Raw data</strong><small>แถวดิบที่ไหลอยู่</small></span>
@@ -101,7 +105,48 @@
       </section>
     </section>
 
-    <!-- 3) Raw data -->
+    <!-- 3) คลาวด์ -->
+    <section class="page" id="page-cloud" hidden>
+      <div class="live" id="cloudLive">
+        <span class="live-dot" aria-hidden="true"></span>
+        <span id="cloudLiveText">กำลังตรวจสอบ cloud…</span>
+      </div>
+      <div class="stats" id="cloudStats"></div>
+
+      <section aria-labelledby="cloudChartTitle">
+        <h3 id="cloudChartTitle">แถวที่ cloud รับเข้า ต่อนาที</h3>
+        <p class="hint" id="cloudChartHint">30 นาทีล่าสุด</p>
+        <div class="chart" id="cloudChart"></div>
+        <div class="chart-foot" id="cloudChartFoot"></div>
+      </section>
+
+      <div class="cols">
+        <section aria-labelledby="cloudRowsTitle">
+          <h3 id="cloudRowsTitle">แถวต่ออุปกรณ์ (15 แถวล่าสุด)</h3>
+          <p class="hint">นับจากหน้าต่างที่ cloud ส่งมาให้ dashboard</p>
+          <div class="scroll">
+            <table>
+              <thead><tr><th>อุปกรณ์</th><th>แถวในหน้าต่าง</th><th>แถวล่าสุด</th><th>อายุ</th></tr></thead>
+              <tbody id="cloudNodes"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section aria-labelledby="cloudLinkTitle">
+          <h3 id="cloudLinkTitle">การเชื่อมต่อ</h3>
+          <p class="hint">ค่าที่ dashboard ใช้ยิงไป cloud</p>
+          <div class="rows" id="cloudLink"></div>
+        </section>
+      </div>
+
+      <section aria-labelledby="cloudEvTitle">
+        <h3 id="cloudEvTitle">เหตุการณ์ที่ cloud เก็บไว้</h3>
+        <p class="hint">15 รายการล่าสุด พร้อมสถานะแจ้งเตือน Discord</p>
+        <div id="cloudEvents"></div>
+      </section>
+    </section>
+
+    <!-- 4) Raw data -->
     <section class="page" id="page-raw" hidden>
       <div class="live" id="rawLive">
         <span class="live-dot" aria-hidden="true"></span>
