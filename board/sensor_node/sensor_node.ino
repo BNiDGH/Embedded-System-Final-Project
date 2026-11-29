@@ -4,6 +4,10 @@
  * อ่าน DHT22 (อุณหภูมิ/ความชื้น), MQ-135 (ก๊าซ), BH1750 (แสง)
  * แล้วส่งผ่าน ESP-NOW ไปยัง gateway พร้อม ack/retry และคิวสำรองในหน่วยความจำ
  *
+ * มี 2 เวอร์ชัน เลือกด้วย FAN_ON_NODE ใน config.h
+ *   FAN_ON_NODE 0 (เดิม)  node ไม่ยุ่งกับพัดลม — gateway เป็นคนตัดสินและขับรีเลย์ GPIO 47
+ *   FAN_ON_NODE 1         node ตัดสินพัดลมเองจาก DHT22/MQ-135 และขับรีเลย์ KY-019 ที่ GPIO 25
+ *
  * FreeRTOS: 3 task
  *   taskSample  คิวออกแบบ priority 1  อ่านเซนเซอร์ทุก SAMPLE_INTERVAL_MS
  *   taskTx      priority 2            ส่ง ESP-NOW + รอ ack + ส่งซ้ำ
@@ -43,6 +47,9 @@ static float lastRttMs = 0.0f;
 static bool hasLastReading = false;
 static float lastTemp = 0.0f;
 static float lastHum = 0.0f;
+#if FAN_ON_NODE
+static float lastGas = 0.0f;  // ส่งไปกับรายงานสถานะพัดลม
+#endif
 
 static const uint8_t BROADCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
@@ -93,8 +100,11 @@ static float readGasPpm() {
     sum += analogRead(MQ135_PIN);
     delay(2);
   }
-  float volts = (sum / 16.0f) * (MQ135_VCC / MQ135_ADC_MAX);
+  // AO ของโมดูล (จ่าย 5V) ถูกแบ่งครึ่งด้วย R 10k+10k ก่อนเข้า ADC จึงคูณกลับ
+  float volts = (sum / 16.0f) * (MQ135_ADC_VREF / MQ135_ADC_MAX) * MQ135_DIVIDER;
   if (volts < 0.01f) return 0.0f;
+  // กันค่าติดเพดาน: ถ้า AO ใกล้ VCC สูตร Rs จะระเบิด
+  if (volts > MQ135_VCC - 0.05f) volts = MQ135_VCC - 0.05f;
 
   // Rs จากวงจรแบ่งแรงดันของโมดูล MQ-135 แล้วเทียบกับ R0 ที่คาลิเบรตไว้
   float rs = ((MQ135_VCC - volts) / volts) * MQ135_RL_KOHM;
@@ -130,7 +140,122 @@ static void fillPacket(SensorPacket &p) {
   float lux = lightMeter.readLightLevel();
   p.lux = (isnan(lux) || lux < 0) ? 0.0f : lux;
   p.gas = readGasPpm();
+#if FAN_ON_NODE
+  lastGas = p.gas;
+#endif
 }
+
+// ------------------------------------------------ พัดลม (MOS ที่ GPIO 25)
+
+/*
+ * เวอร์ชัน 2: node ตัดสินพัดลมเอง เพราะค่าที่ใช้ตัดสิน (DHT22 / MQ-135)
+ * อ่านอยู่บนบอร์ดนี้ ไม่ต้องรอส่งข้ามอากาศไปให้ gateway คิดแล้วส่งคำสั่งกลับ
+ *
+ * เงื่อนไขเหมือนเดิมทุกข้อ
+ *   - เปิดเมื่อความชื้น >= HUM_ON หรือก๊าซ >= GAS_ON
+ *   - ปิดเมื่อต่ำกว่าทั้ง HUM_OFF และ GAS_OFF (hysteresis)
+ *   - ตัดไฟเมื่อเปิดต่อเนื่องครบ FAN_MAX_ON_MS
+ *   - หยุดฉุกเฉิน (estop) ที่มากับ ack = ปิดทันที
+ * ต่างจากเดิมจุดเดียว: หลังครบ FAN_MAX_ON_MS จะไม่เปิดซ้ำจนค่าลดลงต่ำกว่า
+ * เกณฑ์ปิด (เดิม gateway เปิดกลับในรอบถัดไปทันที เพดานเวลาจึงไม่มีผลจริง)
+ *
+ * gateway รู้สถานะผ่าน FanStatePacket (MSG_FANSTATE) เพื่อรายงานขึ้น cloud
+ */
+#if FAN_ON_NODE
+static bool fanOn = false;
+static bool fanLocked = false;  // ปิดเพราะครบเพดานเวลา: รอค่าลดก่อนเปิดใหม่
+static uint32_t fanOnSince = 0;
+static uint8_t fanReason = FAN_REASON_NONE;
+static volatile bool fanDirty = true;  // true = สถานะล่าสุดยังไม่ถึง gateway
+static uint32_t fanLastSentMs = 0;
+
+static const char *fanReasonText(uint8_t code) {
+  switch (code) {
+    case FAN_REASON_HUM_HIGH: return "ความชื้นถึงเกณฑ์เปิด";
+    case FAN_REASON_GAS_HIGH: return "ก๊าซถึงเกณฑ์เปิด";
+    case FAN_REASON_BELOW: return "ค่าต่ำกว่าเกณฑ์ปิด";
+    case FAN_REASON_MAX_ON: return "ครบเวลา FAN_MAX_ON_MS";
+    case FAN_REASON_ESTOP: return "หยุดฉุกเฉิน";
+    case FAN_REASON_NO_SENSOR: return "อ่าน DHT22 ไม่ได้";
+    default: return "-";
+  }
+}
+
+static void fanSet(bool on, uint8_t reason) {
+  const bool changed = (on != fanOn);
+  const bool reasonChanged = (reason != fanReason);
+  fanOn = on;
+  fanReason = reason;
+
+  if (changed) {
+    digitalWrite(FAN_PIN, on ? FAN_ACTIVE_LEVEL : !FAN_ACTIVE_LEVEL);
+    fanOnSince = on ? millis() : 0;
+    Serial.printf("[fan] %s: %s\n", on ? "เปิด" : "ปิด", fanReasonText(reason));
+  }
+  if (changed || reasonChanged) fanDirty = true;
+}
+
+static void fanDecision(const SensorPacket &p) {
+  const uint32_t now = millis();
+
+  if (ackEstop) {
+    fanLocked = false;
+    fanSet(false, FAN_REASON_ESTOP);
+    return;
+  }
+  if (!hasLastReading || p.hum <= 0.0f) {
+    // อ่าน DHT22 ไม่ได้ = ไม่มีข้อมูลตัดสิน ปลอดภัยไว้ก่อน
+    fanLocked = false;
+    fanSet(false, FAN_REASON_NO_SENSOR);
+    return;
+  }
+  if (fanOn && fanOnSince && (now - fanOnSince >= FAN_MAX_ON_MS)) {
+    fanSet(false, FAN_REASON_MAX_ON);
+    fanLocked = true;
+    return;
+  }
+  if (fanOn) {
+    if (p.hum < HUM_OFF && p.gas < GAS_OFF) {
+      fanSet(false, FAN_REASON_BELOW);
+      fanLocked = false;
+    }
+    return;
+  }
+  if (fanLocked) {
+    if (p.hum < HUM_OFF && p.gas < GAS_OFF) fanLocked = false;
+    return;
+  }
+  if (p.hum >= HUM_ON) {
+    fanSet(true, FAN_REASON_HUM_HIGH);
+  } else if (p.gas >= GAS_ON) {
+    fanSet(true, FAN_REASON_GAS_HIGH);
+  }
+}
+
+// ส่งสถานะพัดลมให้ gateway (เรียกจากเจ้าของ ESP-NOW TX เท่านั้น)
+static void fanReport(uint32_t seq) {
+  const uint32_t now = millis();
+  if (!fanDirty && (now - fanLastSentMs) < FAN_REPORT_MS) return;
+
+  FanStatePacket f = {};
+  f.magic = WEARWISE_MAGIC;
+  f.type = MSG_FANSTATE;
+  strncpy(f.node_id, NODE_ID, sizeof(f.node_id) - 1);
+  f.seq = seq;
+  f.on = fanOn ? 1 : 0;
+  f.reason = fanReason;
+  f.estop = ackEstop ? 1 : 0;
+  f.locked = fanLocked ? 1 : 0;
+  f.hum = lastHum;
+  f.gas = lastGas;
+  f.on_ms = (fanOn && fanOnSince) ? (now - fanOnSince) : 0;
+
+  if (esp_now_send(BROADCAST, (uint8_t *)&f, sizeof(f)) == ESP_OK) {
+    fanDirty = false;
+    fanLastSentMs = now;
+  }
+}
+#endif
 
 // ---------------------------------------------------------------- การส่ง
 
@@ -160,6 +285,9 @@ static void taskSample(void *) {
   for (;;) {
     SensorPacket p;
     fillPacket(p);
+#if FAN_ON_NODE
+    fanDecision(p);
+#endif
 
     if (xQueueSend(txQueue, &p, pdMS_TO_TICKS(200)) != pdTRUE) {
       SensorPacket dropped;
@@ -178,6 +306,9 @@ static void taskTx(void *) {
 
     if (sendWithAck(p)) {
       xQueueReceive(txQueue, &p, 0);  // ได้ ack แล้วเอาออกจากคิว
+#if FAN_ON_NODE
+      fanReport(p.seq);  // node เป็นคนขับพัดลม จึงต้องบอก gateway ด้วยว่าเปิดอยู่ไหม
+#endif
       Serial.printf("[%s#%lu] temp=%.1f hum=%.1f gas=%.0f lux=%.0f ack rtt=%.1f ms fan=%s\n",
                     NODE_ID, (unsigned long)p.seq, p.temp, p.hum, p.gas, p.lux,
                     lastRttMs, ackFan ? "ON" : "off");
@@ -205,7 +336,13 @@ static void taskStats(void *) {
 static void runOnceAndSleep() {
   SensorPacket p;
   fillPacket(p);
+#if FAN_ON_NODE
+  fanDecision(p);
+#endif
   bool ok = sendWithAck(p);
+#if FAN_ON_NODE
+  fanReport(p.seq);  // ส่งสถานะพัดลมรอบเดียวนี้ให้ gateway ก่อนหลับ
+#endif
   Serial.printf("[node] one-shot %s, %.1f ms -> deep sleep %ds\n",
                 ok ? "ACK" : "FAIL", lastRttMs, DEEP_SLEEP_S);
   Serial.flush();
@@ -218,9 +355,14 @@ static void runOnceAndSleep() {
 void setup() {
   Serial.begin(115200);
   delay(200);
-  Serial.printf("\n[%s] WearWise sensor node (DHT22, MQ-135, BH1750)\n", NODE_ID);
+  Serial.printf("\n[%s] WearWise sensor node (DHT22, MQ-135, BH1750) fan=%s\n", NODE_ID,
+                FAN_ON_NODE ? "node GPIO25 (MOS)" : "gateway (GPIO47)");
 
   pinMode(STATUS_LED, OUTPUT);
+#if FAN_ON_NODE
+  pinMode(FAN_PIN, OUTPUT);
+  digitalWrite(FAN_PIN, !FAN_ACTIVE_LEVEL);  // เริ่มที่ "ปิดพัดลม"
+#endif
   analogReadResolution(12);
   analogSetPinAttenuation(MQ135_PIN, ADC_11db);
 

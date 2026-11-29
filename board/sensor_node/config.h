@@ -11,7 +11,7 @@
 
 // ต้องตรงกับช่อง Wi-Fi ของ gateway (gateway ปริ๊นต์ค่าตอนบูต)
 // ESP-NOW กับ Wi-Fi ใช้วิทยุตัวเดียวกัน จึงต้องอยู่ช่องเดียวกัน
-#define NODE_CHANNEL 1
+#define NODE_CHANNEL 11
 
 // ---------- ขาเซนเซอร์ ----------
 #define DHT_PIN 4
@@ -26,8 +26,36 @@
 #define MQ135_R0_KOHM 10.0f
 #define MQ135_RL_KOHM 10.0f
 #define MQ135_ADC_MAX 4095.0f
-#define MQ135_VCC 3.3f
+#define MQ135_ADC_VREF 3.3f  // แรงดันอ้างอิงของ ADC (ESP32)
+#define MQ135_VCC 5.0f       // แรงดันที่จ่ายให้โมดูล = Vc ในสูตร Rs
+#define MQ135_DIVIDER 2.0f   // R 10k + 10k แบ่งครึ่งก่อนเข้า ADC (คูณกลับเป็นแรงดัน AO)
 #define MQ135_WARMUP_MS (180UL * 1000UL)  // เซนเซอร์ต้องอุ่นก่อนอ่านค่าจริง
+
+// ---------- เวอร์ชันพัดลม ----------
+/*
+ * 0 = เวอร์ชัน 1 (เดิม): พัดลมต่อรีเลย์บน gateway GPIO 47 — node ไม่ยุ่งกับพัดลม
+ * 1 = เวอร์ชัน 2: พัดลมต่อรีเลย์ (KY-019) บน node GPIO 25 และ node ตัดสินเองจาก DHT22/MQ-135
+ *
+ * ต้องตั้งให้ตรงกับ gateway/config.h ของบอร์ดคู่กัน (PlatformIO เลือกด้วย env
+ * node_fan/gateway_fan, Arduino IDE ให้แก้ค่านี้ทั้งสองไฟล์)
+ */
+#ifndef FAN_ON_NODE
+#define FAN_ON_NODE 0
+#endif
+
+#if FAN_ON_NODE
+// ---------- พัดลม (รีเลย์ KY-019) ----------
+#define FAN_PIN 25
+#define FAN_ACTIVE_LEVEL HIGH   // S ของ KY-019 เป็น active HIGH (ถ้าโมดูล active LOW ให้แก้เป็น LOW)
+
+// เกณฑ์เดียวกับที่ gateway เคยใช้ (hysteresis กันพัดลมกระพริบ)
+#define HUM_ON 75.0f   // %RH ถึงเกณฑ์นี้ = เปิด
+#define HUM_OFF 65.0f  // %RH ต่ำกว่านี้ (และก๊าซต่ำกว่า GAS_OFF) = ปิด
+#define GAS_ON 450.0f  // ppm
+#define GAS_OFF 350.0f
+#define FAN_MAX_ON_MS (180UL * 1000UL)  // เปิดต่อเนื่องสูงสุด กันพัดลมร้อนเกิน
+#define FAN_REPORT_MS (10UL * 1000UL)   // ส่งสถานะซ้ำทุก 10 s แม้ไม่เปลี่ยน
+#endif
 
 // ---------- จังหวะการทำงาน ----------
 #define SAMPLE_INTERVAL_MS 2000
