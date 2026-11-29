@@ -42,6 +42,7 @@ Apps Script ใช้เวลา 2–5 วินาทีต่อการเ�
 | POST | `/cloud/events` | gateway | ส่ง Discord ถ้า `kind` อยู่ใน `NOTIFY_KINDS` |
 | POST | `/api/pick` | gateway | นับครั้งหยิบ; cooldown ตาม `PICK_COOLDOWN_S` |
 | GET | `/api/state` | dashboard | ข้อมูลรวม + รายชื่อบอร์ด + ยอดเสื้อผ้า |
+| GET | `/api/rows-per-minute` | dashboard | จำนวนแถวดิบที่รับเข้าต่อนาที (กราฟหน้า cloud) |
 | POST | `/api/estop` | dashboard | ส่งต่อไปยัง `GATEWAY_URL/estop` |
 | POST | `/api/reset` | dashboard | ล้างยอด; โหมด SQLite ล้างแถวด้วย |
 

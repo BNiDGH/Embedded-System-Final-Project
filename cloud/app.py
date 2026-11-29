@@ -181,6 +181,35 @@ def get_state():
     }
 
 
+@app.get("/api/rows-per-minute")
+def rows_per_minute(minutes: int = 30):
+    """จำนวนแถวดิบที่ cloud รับเข้า แยกเป็นรายนาที (กราฟในหน้า "คลาวด์")
+
+    นับจากแถวที่เก็บอยู่จริง จึงเห็นทั้งช่วงที่รับเข้ามากและช่วงที่ไม่มีข้อมูล
+    (นาทีที่ไม่มีแถวจะได้ count = 0 เพื่อให้กราฟต่อเนื่อง)
+    """
+    minutes = max(1, min(180, minutes))
+    now_min = int(time.time() // 60)
+    start = now_min - minutes + 1
+
+    counts = {}
+    for r in store.raw.rows(limit=4000):
+        try:
+            ts = float(r.get("ts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not ts:
+            continue
+        m = int(ts // 60)
+        if start <= m <= now_min:
+            counts[m] = counts.get(m, 0) + 1
+
+    buckets = [{"minute": (start + i) * 60, "count": counts.get(start + i, 0)}
+               for i in range(minutes)]
+    return {"ok": True, "minutes": minutes, "now": time.time(), "buckets": buckets,
+            "total": sum(b["count"] for b in buckets)}
+
+
 @app.post("/api/estop")
 def estop(e: Estop):
     try:
