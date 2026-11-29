@@ -1,9 +1,14 @@
 /*
- * Gateway CB302 (ESP32-S3): HC-SR04 + OV7670 + พัดลม + servo
+ * Gateway CB302 (ESP32-S3): HC-SR04 + OV7670 + servo (+ พัดลมในเวอร์ชัน 1)
+ *
+ * มี 2 เวอร์ชัน เลือกด้วย FAN_ON_NODE ใน config.h (ต้องตรงกับ sensor_node/config.h)
+ *   FAN_ON_NODE 0 (เดิม)  gateway ตัดสินพัดลมเองและขับรีเลย์ GPIO 47
+ *   FAN_ON_NODE 1         node ตัดสินและขับพัดลมเอง (MOS GPIO 25) — gateway รับแค่สถานะ
  *
  * ทำ 4 อย่างตามโจทย์
  *   1. รับ ESP-NOW จาก node แล้วตอบ ack (task espnow_rx)
  *   2. ตัดสินใจพัดลมเองแบบ real-time ด้วย hysteresis + timeout + max on-time (task control)
+ *      — เฉพาะเวอร์ชัน 1; เวอร์ชัน 2 รับสถานะพัดลมจาก node แทน
  *   3. ส่งภาพให้ AI แล้วเอา x_norm มาหมุน servo แบบ closed loop (task ai)
  *   4. ส่งข้อมูลดิบ/เหตุการณ์ขึ้น cloud พร้อม spool ลง flash เมื่อเน็ตหลุด (task net)
  *
@@ -50,6 +55,22 @@ typedef uint8_t wearwise_recv_info_t;  // 2.x: พารามิเตอร์
 
 // ------------------------------------------------------------- สถานะกลาง
 
+// ช่องสะสมค่าของ 1 นาที (ใช้ทำค่าเฉลี่ยตอนออฟไลน์ — รายละเอียดในส่วน spool)
+// ต้องประกาศตรงนี้เพราะ Arduino สร้าง prototype ฟังก์ชันไว้บนสุดของไฟล์
+struct MinuteSlot {
+  uint32_t minute = 0;    // millis()/60000
+  uint32_t firstSeq = 0;  // เลขไฟล์ดิบแรก/สุดท้ายของนาทีนี้ (0 = ไม่ได้เขียนดิบ)
+  uint32_t lastSeq = 0;
+  uint16_t nNode = 0;
+  float sTemp = 0, sHum = 0, sGas = 0, sLux = 0, sHop = 0;
+  uint16_t nGw = 0;
+  float sDist = 0, sServo = 0;
+  uint16_t nPerson = 0, nFan = 0, nEstop = 0;
+  char nodeId[12] = {0};
+  double ts = 0;
+  bool emitted = true;  // true = ช่องว่าง (ค่าว่างตั้งต้น), false = กำลังใช้งาน
+};
+
 struct NodeState {
   bool valid = false;
   uint32_t lastSeen = 0;
@@ -63,7 +84,9 @@ static portMUX_TYPE nodeMux = portMUX_INITIALIZER_UNLOCKED;
 
 static volatile bool estopOn = false;
 static bool fanOn = false;
+#if !FAN_ON_NODE
 static uint32_t fanSince = 0;
+#endif
 static char fanReason[96] = "-";
 static int servoAngle = SERVO_SAFE;
 static int servoWritten = -1;
@@ -73,6 +96,8 @@ static bool timeSynced = false;
 // ค่าจาก HC-SR04 ถูกเขียนโดย task control ที่เดียว task อื่นอ่านอย่างเดียว
 static volatile bool personPresent = false;
 static volatile float lastDistCm = 0.0f;
+
+static bool espnowReady = false;
 
 static QueueHandle_t rxQueue = nullptr;
 static TaskHandle_t netTaskHandle = nullptr;
@@ -91,6 +116,8 @@ static bool cameraReady = false;
  */
 static SemaphoreHandle_t spoolMux = nullptr;
 static uint32_t spoolCounter = 0;
+// เวลาล่าสุดที่ cloud ตอบสำเร็จ (ใช้ตัดสินว่ายังเก็บแถวดิบได้อยู่ไหม)
+static volatile uint32_t lastCloudOkMs = 0;
 
 static int spoolCountLocked() {
   File dir = LittleFS.open("/spool");
@@ -116,26 +143,34 @@ static String spoolOldestLocked() {
   return "";
 }
 
-static void pushCloud(const char *path, const String &json) {
-  if (xSemaphoreTake(spoolMux, pdMS_TO_TICKS(200)) != pdTRUE) return;
+// คืนเลข seq ของงานที่เขียนลง flash (0 = เขียนไม่สำเร็จ)
+// tag: 'r' = แถวดิบของ /cloud/rows, 'j' = งานอื่น (event/pick/ค่าเฉลี่ย)
+static uint32_t pushCloud(const char *path, const String &json, char tag = 'j') {
+  if (xSemaphoreTake(spoolMux, pdMS_TO_TICKS(200)) != pdTRUE) return 0;
 
   if (!LittleFS.exists("/spool")) LittleFS.mkdir("/spool");
   char name[48];
-  snprintf(name, sizeof(name), "/spool/%010lu.job", (unsigned long)(++spoolCounter));
+  const uint32_t seq = ++spoolCounter;
+  snprintf(name, sizeof(name), "/spool/%c%09lu.job", tag, (unsigned long)seq);
+  uint32_t written = 0;
   File f = LittleFS.open(name, FILE_WRITE);
   if (f) {
     f.print(path);
     f.print('\n');
     f.print(json);
     f.close();
+    written = seq;
   }
-  if (spoolCountLocked() > SPOOL_MAX_JOBS) {
+  // ตรวจเพดานเป็นระยะ ไม่ใช่ทุกครั้ง: ตอนออฟไลน์มีไฟล์เป็นพัน การนับไดเรกทอรี
+  // ทุกวินาทีจะกินเวลามากและทำให้ task อื่นสะดุด
+  if ((seq & 15) == 0 && spoolCountLocked() > SPOOL_MAX_JOBS) {
     String victim = spoolOldestLocked();
     if (victim.length()) LittleFS.remove(victim);
   }
   xSemaphoreGive(spoolMux);
 
   if (netTaskHandle) xTaskNotifyGive(netTaskHandle);
+  return written;
 }
 
 // คืนชื่อไฟล์ของงานเก่าสุดพร้อม path/body (ยังไม่ลบ)
@@ -194,6 +229,194 @@ static String jsonOf(const JsonDocument &doc) {
   return out;
 }
 
+// -------------------------------------- spool: แถวดิบ + ค่าเฉลี่ย 1 นาที
+
+/*
+ * นโยบายเมื่อส่งขึ้น cloud ไม่ได้ (Wi-Fi/cloud ล่ม หรือยังไม่ได้ต่อ Wi-Fi)
+ *   - 15 นาทีแรก: เขียนแถวดิบทุกแถวเหมือนเดิม (ไฟล์ละ 1 งาน) เผื่อเน็ตกลับมาเร็ว
+ *   - หลังจากนั้น: หยุดเขียนแถวดิบ รวมเป็น "ค่าเฉลี่ย 1 นาที" นาทีละ 1 ไฟล์
+ *   - แถวดิบของนาทีที่ยังค้างอยู่จะถูกรวบเป็นค่าเฉลี่ยแล้วลบเมื่อครบ 15 นาที
+ *
+ * ทำไมต้องทำ: LittleFS จองไฟล์ละ 1 บล็อก 4 KB การเขียน 2 แถว/2 วินาที
+ * = 86,400 ไฟล์/วัน (~345 MB) ล้น 7 MB ภายใน 3 นาที
+ * แต่ค่าเฉลี่ย 1 นาทีใช้เพียง ~1,440 ไฟล์/วัน (~5.9 MB) = อยู่ได้ 24 ชม.
+ *
+ * ข้อแลกเปลี่ยน: รายละเอียดระดับวินาทีมีแค่ 15 นาทีแรก และค่าเฉลี่ย 1 แถวรวม
+ * ทั้งข้อมูล node + gateway (node_id ใช้ของแหล่งที่มีข้อมูล ฟิลด์อีกฝั่งยังอยู่ในแถว)
+ */
+
+static MinuteSlot minuteSlots[SPOOL_MINUTE_SLOTS];
+
+// ยังอยู่ในหน้าต่างที่เก็บแถวดิบอยู่ไหม (ถ้าไม่ = เริ่มรวมค่าเฉลี่ย)
+static bool rawAllowed() {
+  return (uint32_t)(millis() - lastCloudOkMs) < SPOOL_RAW_WINDOW_MS;
+}
+
+static MinuteSlot *minuteSlot(uint32_t minute) {
+  MinuteSlot *reuse = nullptr;
+  for (uint8_t i = 0; i < SPOOL_MINUTE_SLOTS; i++) {
+    MinuteSlot &s = minuteSlots[i];
+    if (!s.emitted && s.minute == minute) return &s;
+    if (!reuse && s.emitted) reuse = &s;
+  }
+  if (!reuse) {
+    // ไม่ควรเกิด: 24 ช่องพอสำหรับหน้าต่าง 15 นาที — กันไว้ด้วยการหยิบช่องเก่าสุด
+    Serial.println("[spool] ช่องนาทีเต็ม ผิดปกติ");
+    reuse = &minuteSlots[0];
+    for (uint8_t i = 1; i < SPOOL_MINUTE_SLOTS; i++) {
+      if (minuteSlots[i].minute < reuse->minute) reuse = &minuteSlots[i];
+    }
+  }
+  *reuse = MinuteSlot();
+  reuse->minute = minute;
+  reuse->emitted = false;
+  return reuse;
+}
+
+// ชื่อไฟล์ใน spool: <tag><9 หลัก>.job
+static bool spoolNameSeq(const char *name, char *tag, uint32_t *seq) {
+  const size_t len = strlen(name);
+  if (len != 14 || strcmp(name + len - 4, ".job") != 0) return false;
+  char *end = nullptr;
+  const unsigned long v = strtoul(name + 1, &end, 10);
+  if (end != name + len - 4) return false;
+  if (tag) *tag = name[0];
+  if (seq) *seq = (uint32_t)v;
+  return true;
+}
+
+static uint16_t spoolRangeCount(char tag, uint32_t first, uint32_t last) {
+  if (!first || last < first) return 0;
+  if (xSemaphoreTake(spoolMux, pdMS_TO_TICKS(200)) != pdTRUE) return 0;
+  uint16_t n = 0;
+  File dir = LittleFS.open("/spool");
+  if (dir) {
+    for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+      char t;
+      uint32_t s;
+      if (!f.isDirectory() && spoolNameSeq(f.name(), &t, &s) && t == tag && s >= first && s <= last) n++;
+    }
+    dir.close();
+  }
+  xSemaphoreGive(spoolMux);
+  return n;
+}
+
+static void spoolRemoveRange(char tag, uint32_t first, uint32_t last) {
+  if (!first || last < first) return;
+  if (xSemaphoreTake(spoolMux, pdMS_TO_TICKS(200)) != pdTRUE) return;
+  uint16_t removed = 0;
+  for (;;) {
+    File dir = LittleFS.open("/spool");
+    if (!dir) break;
+    String victim;
+    for (File f = dir.openNextFile(); f; f = dir.openNextFile()) {
+      char t;
+      uint32_t s;
+      if (!f.isDirectory() && spoolNameSeq(f.name(), &t, &s) && t == tag && s >= first && s <= last) {
+        victim = String("/spool/") + f.name();
+        break;
+      }
+    }
+    dir.close();
+    if (!victim.length()) break;
+    LittleFS.remove(victim);
+    if (++removed > 300) break;
+  }
+  xSemaphoreGive(spoolMux);
+}
+
+static void writeAggregate(MinuteSlot &s) {
+  StaticJsonDocument<512> d;
+  if (s.ts > 0) d["ts"] = s.ts;
+  d["node_id"] = s.nodeId[0] ? s.nodeId : GATEWAY_ID;
+
+  if (s.nNode) {
+    const float n = (float)s.nNode;
+    d["temp"] = roundf(s.sTemp / n * 10) / 10.0f;
+    d["hum"] = roundf(s.sHum / n * 10) / 10.0f;
+    d["gas"] = roundf(s.sGas / n);
+    d["lux"] = roundf(s.sLux / n);
+    d["hop_ms"] = roundf(s.sHop / n * 10) / 10.0f;
+  }
+  if (s.nGw) {
+    const float g = (float)s.nGw;
+    d["dist_cm"] = roundf(s.sDist / g * 10) / 10.0f;
+    d["person"] = (s.nPerson * 2 > s.nGw) ? 1 : 0;
+    d["fan"] = (s.nFan * 2 > s.nGw) ? 1 : 0;
+    d["estop"] = s.nEstop ? 1 : 0;
+    d["servo"] = (int)roundf(s.sServo / g);
+    if (!s.nNode) d["hop_ms"] = 0;
+  }
+  d["note"] = "ค่าเฉลี่ย 1 นาที (ออฟไลน์)";
+
+  pushCloud("/cloud/rows", jsonOf(d));
+}
+
+// เรียกแทน pushCloud("/cloud/rows", ...) เพื่อสะสมค่าเฉลี่ยรายนาทีด้วย
+static void pushRow(bool isNode, const JsonDocument &doc) {
+  MinuteSlot *s = minuteSlot(millis() / SPOOL_MINUTE_MS);
+  if (s) {
+    if (s->nNode + s->nGw == 0) {
+      s->ts = epochNow();
+      const char *id = doc["node_id"] | "";
+      strncpy(s->nodeId, id, sizeof(s->nodeId) - 1);
+      s->nodeId[sizeof(s->nodeId) - 1] = '\0';
+    }
+    if (isNode) {
+      s->nNode++;
+      s->sTemp += (doc["temp"] | 0.0f);
+      s->sHum += (doc["hum"] | 0.0f);
+      s->sGas += (doc["gas"] | 0.0f);
+      s->sLux += (doc["lux"] | 0.0f);
+      s->sHop += (doc["hop_ms"] | 0.0f);
+    } else {
+      s->nGw++;
+      s->sDist += (doc["dist_cm"] | 0.0f);
+      s->sServo += (doc["servo"] | 0.0f);
+      s->nPerson += (uint16_t)(doc["person"] | 0);
+      s->nFan += (uint16_t)(doc["fan"] | 0);
+      s->nEstop += (uint16_t)(doc["estop"] | 0);
+    }
+  }
+
+  if (!rawAllowed()) return;  // ออฟไลน์นานแล้ว: เก็บเฉพาะค่าเฉลี่ยรายนาที
+
+  String json;
+  serializeJson(doc, json);
+  const uint32_t seq = pushCloud("/cloud/rows", json, 'r');
+  if (s && seq) {
+    if (!s->firstSeq) s->firstSeq = seq;
+    s->lastSeq = seq;
+  }
+}
+
+// เรียกจาก loop(): รวบแถวดิบที่นานเกินหน้าต่างเป็นค่าเฉลี่ย 1 นาที
+static void spoolCompactTick() {
+  const uint32_t nowMin = millis() / SPOOL_MINUTE_MS;
+  for (uint8_t i = 0; i < SPOOL_MINUTE_SLOTS; i++) {
+    MinuteSlot &s = minuteSlots[i];
+    if (s.emitted || nowMin <= s.minute) continue;
+    // ยังออนไลน์อยู่: ให้เวลาอัปโหลดก่อนจนครบ 15 นาที
+    if (rawAllowed() && (nowMin - s.minute) < SPOOL_RAW_KEEP_MIN) continue;
+
+    if (!s.firstSeq) {
+      // นาทีนี้เก็บเป็นค่าเฉลี่ยอยู่แล้ว (ไม่ได้เขียนแถวดิบลง flash)
+      if (s.nNode || s.nGw) writeAggregate(s);
+    } else {
+      const uint16_t pending = spoolRangeCount('r', s.firstSeq, s.lastSeq);
+      if (pending) {
+        writeAggregate(s);
+        spoolRemoveRange('r', s.firstSeq, s.lastSeq);
+        Serial.printf("[spool] รวมนาที %lu เป็นค่าเฉลี่ย (%u แถวดิบ)\n",
+                      (unsigned long)s.minute, pending);
+      }
+      // ไม่มีไฟล์ค้าง = อัปโหลดขึ้น cloud ครบแล้ว ไม่ต้องเก็บซ้ำ
+    }
+    s.emitted = true;
+  }
+}
+
 static void postEvent(const char *kind, const String &text) {
   StaticJsonDocument<384> d;
   d["node_id"] = GATEWAY_ID;
@@ -226,6 +449,9 @@ static bool ensureWifi(uint32_t budgetMs = 12000) {
 }
 
 // ------------------------------------------------------------------- fan
+
+#if !FAN_ON_NODE
+// ---------- เวอร์ชัน 1: gateway ตัดสินและขับรีเลย์เอง ----------
 
 static void setFan(bool on, const char *reason) {
   strncpy(fanReason, reason, sizeof(fanReason) - 1);
@@ -278,6 +504,54 @@ static void fanDecision(uint32_t now) {
   }
 }
 
+#else
+// ---------- เวอร์ชัน 2: node ขับพัดลมเอง gateway เป็นผู้รับรายงาน ----------
+/*
+ * gateway ไม่มีรีเลย์แล้ว จึงไม่มีคำตัดสินใด ๆ — เก็บสถานะที่ node ส่งมา
+ * (MSG_FANSTATE) ไว้ใช้ในแถว cloud, ack และ /status
+ */
+static QueueHandle_t fanQueue = nullptr;
+
+static void fanMirrorUpdate(const FanStatePacket &f) {
+  const bool wasOn = fanOn;
+  fanOn = f.on != 0;
+
+  char reason[64];
+  switch (f.reason) {
+    case FAN_REASON_HUM_HIGH:
+      snprintf(reason, sizeof(reason), "ความชื้น %.0f%% ถึงเกณฑ์เปิด (ก๊าซ %.0f)", f.hum, f.gas);
+      break;
+    case FAN_REASON_GAS_HIGH:
+      snprintf(reason, sizeof(reason), "ก๊าซ %.0f ถึงเกณฑ์เปิด (ความชื้น %.0f%%)", f.gas, f.hum);
+      break;
+    case FAN_REASON_BELOW:
+      snprintf(reason, sizeof(reason), "ความชื้น %.0f%% / ก๊าซ %.0f ต่ำกว่าเกณฑ์ปิด", f.hum, f.gas);
+      break;
+    case FAN_REASON_MAX_ON:
+      snprintf(reason, sizeof(reason), "เปิดต่อเนื่องครบเพดานเวลา node ตัดไฟเอง");
+      break;
+    case FAN_REASON_ESTOP:
+      snprintf(reason, sizeof(reason), "หยุดฉุกเฉิน");
+      break;
+    case FAN_REASON_NO_SENSOR:
+      snprintf(reason, sizeof(reason), "node อ่าน DHT22 ไม่ได้");
+      break;
+    default:
+      snprintf(reason, sizeof(reason), "node รายงานสถานะ (seq %lu)", (unsigned long)f.seq);
+      break;
+  }
+
+  strncpy(fanReason, reason, sizeof(fanReason) - 1);
+  fanReason[sizeof(fanReason) - 1] = '\0';
+  if (fanOn == wasOn) return;
+
+  char text[160];
+  snprintf(text, sizeof(text), "พัดลม%s: %s", fanOn ? "เปิด" : "ปิด", reason);
+  postEvent("fan", text);
+  Serial.printf("[fan] %s (จาก node %s)\n", text, f.node_id);
+}
+#endif
+
 // -------------------------------------------------------------- HC-SR04
 
 static volatile uint32_t echoStartUs = 0;
@@ -325,14 +599,23 @@ static bool readDistanceCm(float &cm) {
 // ------------------------------------------------------------------ AI
 
 #if WEARWISE_CAMERA
+// ค่าทั้งหมดคัดลอกจาก testmodul/camconlor_final.ino ที่ทดสอบผ่านบนกล่องจริง
+// จุดที่เคยพลาด: ต้องเปิด XCLK เอง 10 MHz ก่อน esp_camera_init() ไดรเวอร์เริ่ม
+// นาฬิกาเองเร็วเกินไปจน SCCB หาเซนเซอร์ไม่เจอ (0x105 / 0x106)
+#define CAM_XCLK_LEDC_CHANNEL 2  // ห้ามใช้ channel 0: ESP32Servo จองให้ servo
 static bool cameraBegin() {
+  ledcSetup(CAM_XCLK_LEDC_CHANNEL, 10000000, 1);
+  ledcAttachPin(CAM_PIN_XCLK, CAM_XCLK_LEDC_CHANNEL);
+  ledcWrite(CAM_XCLK_LEDC_CHANNEL, 1);
+  delay(300);
+
   camera_config_t cfg = {};
-  // ไม่ใช้ LEDC channel 0 เพราะ ESP32Servo จองไว้ (ชนกันแล้ว servo จะไม่หมุน)
+  // ช่อง LEDC นี้ไม่ถูกใช้เพราะ pin_xclk = -1 (เราจ่าย XCLK เองข้างบน)
   cfg.ledc_channel = LEDC_CHANNEL_1;
   cfg.ledc_timer = LEDC_TIMER_1;
   cfg.pin_pwdn = CAM_PIN_PWDN;
   cfg.pin_reset = CAM_PIN_RESET;
-  cfg.pin_xclk = CAM_PIN_XCLK;
+  cfg.pin_xclk = -1;  // ไดรเวอร์ไม่ต้องสร้าง XCLK เอง
   cfg.pin_sccb_sda = CAM_PIN_SIOD;
   cfg.pin_sccb_scl = CAM_PIN_SIOC;
   cfg.pin_d7 = CAM_PIN_D7;
@@ -346,18 +629,26 @@ static bool cameraBegin() {
   cfg.pin_vsync = CAM_PIN_VSYNC;
   cfg.pin_href = CAM_PIN_HREF;
   cfg.pin_pclk = CAM_PIN_PCLK;
-  cfg.xclk_freq_hz = 20000000;
+  cfg.xclk_freq_hz = 10000000;
   cfg.pixel_format = PIXFORMAT_RGB565;  // OV7670 ไม่มี JPEG encoder ในตัว
   cfg.frame_size = FRAMESIZE_QVGA;
   cfg.jpeg_quality = 12;
-  cfg.fb_count = 2;
+  cfg.fb_count = 1;
+  cfg.fb_location = CAMERA_FB_IN_DRAM;  // กล่องที่ทดสอบผ่านไม่ใช้ PSRAM
   cfg.grab_mode = CAMERA_GRAB_LATEST;
 
   esp_err_t err = esp_camera_init(&cfg);
   if (err != ESP_OK) {
-    Serial.printf("[cam] init failed 0x%x (ตรวจสาย OV7670 / PSRAM)\n", err);
+    Serial.printf("[cam] init failed 0x%x (ตรวจสาย OV7670 / XCLK ที่ GPIO %d)\n",
+                  err, CAM_PIN_XCLK);
     return false;
   }
+
+  // เหมือนสเก็ตช์ทดสอบ: ตรึงขา RGB (38/48) เป็น LOW กันสัญญาณรบกวนทำให้ไฟติดเอง
+  pinMode(38, OUTPUT);
+  digitalWrite(38, LOW);
+  pinMode(48, OUTPUT);
+  digitalWrite(48, LOW);
   return true;
 }
 
@@ -466,7 +757,9 @@ static void aimCamera(bool approach) {
            (const char *)(r["label"] | "ไม่ทราบ"), (r["confidence"] | 0.0f) * 100.0f, x, angle,
            r["ai_ms"] | 0.0f);
   // ไม่ยิง event ทุกเฟรม: ส่งตอนมีคนเข้ามาใหม่หรือทุก 30 วินาที
-  if (approach || millis() - lastAiEventMs > 30000) {
+  // ตอนออฟไลน์ยาว ๆ งด event ประจำรอบ (เหลือเฉพาะตอนมีคนเข้ามาใหม่)
+  // ไม่งั้น event จะกินโควต้าไฟล์จนค่าเฉลี่ย 24 ชม.ไม่พอ
+  if (approach || (rawAllowed() && millis() - lastAiEventMs > 30000)) {
     lastAiEventMs = millis();
     postEvent("ai", text);
   }
@@ -483,7 +776,12 @@ static void aimCamera(bool approach) {
 static void taskEspNowRx(void *) {
   SensorPacket p;
   for (;;) {
-    if (xQueueReceive(rxQueue, &p, portMAX_DELAY) != pdTRUE) continue;
+#if FAN_ON_NODE
+    // สถานะพัดลมมาจาก node: อัปเดตก่อนแล้วค่อยรอแพ็กเก็ตเซนเซอร์
+    FanStatePacket f;
+    while (xQueueReceive(fanQueue, &f, 0) == pdTRUE) fanMirrorUpdate(f);
+#endif
+    if (xQueueReceive(rxQueue, &p, pdMS_TO_TICKS(500)) != pdTRUE) continue;
     uint32_t now = millis();
 
     portENTER_CRITICAL(&nodeMux);
@@ -519,7 +817,7 @@ static void taskEspNowRx(void *) {
     d["lux"] = p.lux;
     d["hop_ms"] = p.rtt_ms;
     d["note"] = p.retries ? "node -> gateway (ส่งซ้ำ)" : "node -> gateway";
-    pushCloud("/cloud/rows", jsonOf(d));
+    pushRow(true, d);
 
     Serial.printf("[rx] %s#%lu hum=%.1f gas=%.0f rtt=%.1f ms retry=%u\n",
                   p.node_id, (unsigned long)p.seq, p.hum, p.gas, p.rtt_ms, p.retries);
@@ -537,7 +835,9 @@ static void taskControl(void *) {
     personPresent = haveEcho && cm < PERSON_CM;
     if (haveEcho) lastDistCm = cm;
 
+#if !FAN_ON_NODE
     fanDecision(now);
+#endif
 
     if (servoAngle != servoWritten) {
       servo.write(servoAngle);
@@ -559,7 +859,7 @@ static void taskControl(void *) {
       d["estop"] = estopOn ? 1 : 0;
       d["hop_ms"] = 0;
       d["note"] = fanReason;
-      pushCloud("/cloud/rows", jsonOf(d));
+      pushRow(false, d);
     }
 
     vTaskDelay(pdMS_TO_TICKS(CONTROL_INTERVAL_MS));
@@ -599,10 +899,14 @@ static void taskNet(void *) {
     }
 
     String name, path, body;
-    while (spoolPeek(name, path, body)) {
+    bool empty = !spoolPeek(name, path, body);
+    while (!empty) {
       if (!postJson(String(CLOUD_URL) + path, body)) break;  // ยังไม่ขึ้น เก็บไว้ก่อน
+      lastCloudOkMs = millis();  // cloud ตอบจริง = กลับไปเก็บแถวดิบได้
       spoolDelete(name);
+      empty = !spoolPeek(name, path, body);
     }
+    if (empty) lastCloudOkMs = millis();  // ไม่มีงานค้าง = ถือว่าปกติ
   }
 }
 
@@ -616,7 +920,15 @@ static void handleEstop() {
   }
   estopOn = d["on"] | true;
   if (estopOn) {
+#if FAN_ON_NODE
+    // สั่งพัดลมตรง ๆ ไม่ได้แล้ว: node เห็น estop ใน ack แล้วปิดเองภายในรอบส่งถัดไป
+    // (~SAMPLE_INTERVAL_MS) ที่นี่แค่สะท้อนสถานะให้หน้าจอเห็นทันที
+    fanOn = false;
+    strncpy(fanReason, "หยุดฉุกเฉิน (รอ node ปิดพัดลม)", sizeof(fanReason) - 1);
+    fanReason[sizeof(fanReason) - 1] = '\0';
+#else
     setFan(false, "หยุดฉุกเฉิน");
+#endif
     servoAngle = SERVO_SAFE;
   }
   postEvent("estop", estopOn ? "กดหยุดฉุกเฉิน: ปิดพัดลมและกล้องกลับมุมปลอดภัย"
@@ -638,7 +950,7 @@ static void handleStatus() {
   d["node_valid"] = nodeState.valid;
   d["estop"] = estopOn;
   d["fan"] = fanOn;
-  d["fan_reason"] = fanReason;
+  d["fan_reason"] = fanReason;  // เวอร์ชัน 2 = เหตุผลที่ node รายงานมา
   d["servo"] = servoAngle;
   d["queued_jobs"] = spoolCountLocked();
   d["wifi_rssi"] = WiFi.RSSI();
@@ -652,19 +964,36 @@ static void handleStatus() {
 
 // แยกตัวจัดการออกจาก callback เพื่อให้ signature ที่ขึ้นกับเวอร์ชัน core
 // อยู่ที่เดียว (ดู typedef wearwise_recv_info_t ด้านบน)
-static void handleSensorPacket(const uint8_t *data, int len) {
-  if (len != (int)sizeof(SensorPacket)) return;
-  SensorPacket p;
-  memcpy(&p, data, sizeof(p));
-  if (p.magic != WEARWISE_MAGIC || p.type != MSG_SENSOR) return;
+static void handleEspNowFrame(const uint8_t *data, int len) {
+  if (len < 3) return;
+  uint16_t magic;
+  memcpy(&magic, data, 2);
+  if (magic != WEARWISE_MAGIC) return;
+
   BaseType_t woken = pdFALSE;
-  xQueueSendFromISR(rxQueue, &p, &woken);
+  const uint8_t type = data[2];
+
+  if (type == MSG_SENSOR) {
+    if (len != (int)sizeof(SensorPacket)) return;
+    SensorPacket p;
+    memcpy(&p, data, sizeof(p));
+    xQueueSendFromISR(rxQueue, &p, &woken);
+#if FAN_ON_NODE
+  } else if (type == MSG_FANSTATE) {
+    if (len != (int)sizeof(FanStatePacket) || !fanQueue) return;
+    FanStatePacket f;
+    memcpy(&f, data, sizeof(f));
+    xQueueSendFromISR(fanQueue, &f, &woken);
+#endif
+  } else {
+    return;
+  }
   if (woken) portYIELD_FROM_ISR();
 }
 
 static void onEspNowRecv(const wearwise_recv_info_t *arg, const uint8_t *data, int len) {
   (void)arg;  // ที่อยู่ผู้ส่งไม่จำเป็น: ใช้ node_id ในแพ็กเก็ตแทน
-  handleSensorPacket(data, len);
+  handleEspNowFrame(data, len);
 }
 
 static bool espnowInit() {
@@ -682,18 +1011,45 @@ static bool espnowInit() {
   return true;
 }
 
+// LED สถานะ (non-blocking): ดูข้อความใน PINMAP.md
+//   กะพริบเร็ว 100/300 ms      = ยังไม่ต่อ Wi-Fi
+//   กะพริบ 3 ครั้งแล้วหยุด     = Wi-Fi ต่อได้ แต่ ESP-NOW ไม่พร้อม
+//   กระพริบสั้นทุก 2 วินาที     = ปกติ (Wi-Fi + ESP-NOW พร้อม)
+static void statusLedTick() {
+  const uint32_t now = millis();
+  bool on;
+  if (WiFi.status() != WL_CONNECTED) {
+    on = (now % 400) < 100;
+  } else if (!espnowReady) {
+    const uint32_t t = now % 2000;
+    on = t < 100 || (t >= 250 && t < 350) || (t >= 500 && t < 600);
+  } else {
+    on = (now % 2000) < 50;
+  }
+  digitalWrite(STATUS_LED_PIN, on ? HIGH : LOW);
+}
+
 void setup() {
   Serial.begin(115200);
   delay(200);
-  Serial.printf("\n[%s] WearWise gateway (HC-SR04, OV7670, fan, servo)\n", GATEWAY_ID);
+  Serial.printf("\n[%s] WearWise gateway (HC-SR04, OV7670, servo) fan=%s\n", GATEWAY_ID,
+                FAN_ON_NODE ? "node GPIO25 (MOS)" : "gateway GPIO47 (relay)");
+
+  pinMode(STATUS_LED_PIN, OUTPUT);
+  digitalWrite(STATUS_LED_PIN, LOW);
 
   spoolMux = xSemaphoreCreateMutex();
+  lastCloudOkMs = millis();
   rxQueue = xQueueCreate(16, sizeof(SensorPacket));
   if (!LittleFS.begin(true)) Serial.println("[spool] LittleFS mount failed");
   if (!LittleFS.exists("/spool")) LittleFS.mkdir("/spool");
 
+#if FAN_ON_NODE
+  fanQueue = xQueueCreate(8, sizeof(FanStatePacket));
+#else
   pinMode(FAN_RELAY_PIN, OUTPUT);
   digitalWrite(FAN_RELAY_PIN, !RELAY_ACTIVE_LEVEL);
+#endif
 
   pinMode(TRIG_PIN, OUTPUT);
   pinMode(ECHO_PIN, INPUT);
@@ -701,12 +1057,13 @@ void setup() {
   attachInterrupt(digitalPinToInterrupt(ECHO_PIN), echoISR, CHANGE);
 
   servo.setPeriodHertz(50);
-  servo.attach(SERVO_PIN, 500, 2400);
+  servo.attach(SERVO_PIN, SERVO_MIN_US, SERVO_MAX_US);
   servo.write(SERVO_SAFE);
   servoWritten = SERVO_SAFE;
 
   ensureWifi();
-  if (!espnowInit()) Serial.println("[espnow] init failed");
+  espnowReady = espnowInit();
+  if (!espnowReady) Serial.println("[espnow] init failed");
   else Serial.println("[espnow] ready");
 
 #if WEARWISE_CAMERA
@@ -728,5 +1085,7 @@ void setup() {
 
 void loop() {
   web.handleClient();
+  statusLedTick();
+  spoolCompactTick();
   delay(2);
 }

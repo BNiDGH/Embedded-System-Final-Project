@@ -28,25 +28,53 @@
 
 #define GATEWAY_ID "CB302"
 
+// ---------- เวอร์ชันพัดลม ----------
+/*
+ * 0 = เวอร์ชัน 1 (เดิม): พัดลมต่อรีเลย์บน gateway GPIO 47 — gateway ตัดสินเอง
+ * 1 = เวอร์ชัน 2: พัดลมต่อรีเลย์ KY-019 บน node GPIO 25 — node ตัดสินเอง
+ *    gateway แค่รับสถานะ MSG_FANSTATE ไปรายงานขึ้น cloud
+ *
+ * ต้องตั้งให้ตรงกับ sensor_node/config.h ของบอร์ดคู่กัน
+ */
+#ifndef FAN_ON_NODE
+#define FAN_ON_NODE 0
+#endif
+
 // ---------- ขา GPIO (ESP32-S3) ----------
-#define TRIG_PIN 9
-#define ECHO_PIN 10
-#define FAN_RELAY_PIN 11
+// หลีกเลี่ยงขาที่กล้องใช้อยู่ (4-13, 15-18) และขาของ flash/PSRAM/USB
+// ขาที่เหลือว่างมีน้อย จึงจับคู่ตามตารางใน board/PINMAP.md
+#define TRIG_PIN 14
+#define ECHO_PIN 21               // 5V จาก HC-SR04 ต้องผ่าน divider 10k+10k ก่อนเข้าขานี้
+#if !FAN_ON_NODE
+#define FAN_RELAY_PIN 47
 #define RELAY_ACTIVE_LEVEL HIGH   // โมดูลรีเลย์ส่วนมาก active HIGH; ถ้าใช้ active LOW ให้แก้เป็น LOW
-#define SERVO_PIN 12
+#endif
+#define SERVO_PIN 40              // GPIO 39-42 เป็น JTAG ใช้ได้เมื่อไม่ต่อดีบักเกอร์
+#define STATUS_LED_PIN 2          // LED สถานะ Wi-Fi / ESP-NOW (ผ่าน R 220-330 โอห์ม)
 
 // ---------- actuator ----------
 #define SERVO_MIN 20
 #define SERVO_MAX 160
 #define SERVO_SAFE 90
 
-// ---------- ตรรกะพัดลม (อยู่บน gateway จึงตอบสนองได้ทันที) ----------
+/*
+ * ช่วงความกว้างพัลส์ (ไมโครวินาที) ที่ servo ยอมรับ
+ * SG90/MG90S ส่วนใหญ่รับ 1000–2000 us; ค่าเดิม 500–2400 ต่ำเกินไปจนก้าน
+ * ถูกดันชนสต็อปในตัว servo แล้วค้างสั่น (stall) ไม่ยอมขยับ
+ * ถ้า servo รุ่นที่รับ 500–2500 จริง ให้แก้สองค่านี้ (อย่าแก้ SERVO_MIN/MAX)
+ */
+#define SERVO_MIN_US 1000
+#define SERVO_MAX_US 2000
+
+// ---------- ตรรกะพัดลม (เวอร์ชัน 1 เท่านั้น: อยู่บน gateway จึงตอบสนองได้ทันที) ----------
+#if !FAN_ON_NODE
 #define HUM_ON 75.0f
 #define HUM_OFF 65.0f
 #define GAS_ON 450.0f
 #define GAS_OFF 350.0f
 #define FAN_MAX_ON_MS (180UL * 1000UL)
 #define NODE_TIMEOUT_MS (10UL * 1000UL)
+#endif
 
 // ---------- จังหวะงาน ----------
 #define CONTROL_INTERVAL_MS 200
@@ -54,7 +82,18 @@
 #define AI_INTERVAL_MS 4000
 #define PERSON_CM 80.0f
 #define HTTP_TIMEOUT_MS 5000
-#define SPOOL_MAX_JOBS 200
+
+/*
+ * ---------- spool + ค่าเฉลี่ยตอนออฟไลน์ ----------
+ * 15 นาทีแรกเก็บแถวดิบทุกแถว หลังจากนั้นรวมเป็นค่าเฉลี่ย 1 นาที (1 ไฟล์/นาที)
+ * ทำให้ออฟไลน์ 24 ชม. ใช้ ~1,440 ไฟล์ (~5.9 MB จาก LittleFS 7 MB)
+ * แทนที่จะเป็น 86,400 ไฟล์ (~345 MB) และล้นภายใน 3 นาที
+ */
+#define SPOOL_MAX_JOBS 1600  // ~6.5 MB: พอสำหรับ 1,440 ค่าเฉลี่ย/วัน + event/pick
+#define SPOOL_RAW_WINDOW_MS (15UL * 60UL * 1000UL)  // หน้าต่างเก็บแถวดิบ
+#define SPOOL_RAW_KEEP_MIN 15                       // นาที: รอ upload ก่อนรวบเป็นค่าเฉลี่ย
+#define SPOOL_MINUTE_MS 60000UL
+#define SPOOL_MINUTE_SLOTS 24                       // จำนวนนาทีที่จำใน RAM
 
 /*
  * ---------- กล้อง OV7670 ----------
@@ -63,23 +102,23 @@
  * OV7670 ไม่มี JPEG encoder จึงตั้ง pixel format เป็น RGB565 แล้วให้
  * frame2jpg() แปลงก่อนส่งให้ AI ฝั่ง server
  *
- * ขาต่อไปนี้เป็นค่าตั้งต้น ต้องแก้ให้ตรงกับสายจริงของแต่ละกลุ่ม
- * และหลีกเลี่ยง GPIO 33-37 บนบอร์ดที่มี PSRAM แบบ octal
+ * ขาชุดนี้คัดลอกมาจากกล่องที่ทดสอบผ่านแล้วใน testmodul/camconlor_final.md
+ * ตรงกับสายจริงในกล่อง ห้ามแก้ปนกับขา HC-SR04/รีเลย์/servo
  */
 #define WEARWISE_CAMERA 1
 #define CAM_PIN_PWDN -1
 #define CAM_PIN_RESET -1
 #define CAM_PIN_XCLK 15
-#define CAM_PIN_SIOD 16
-#define CAM_PIN_SIOC 17
-#define CAM_PIN_VSYNC 18
-#define CAM_PIN_HREF 19
-#define CAM_PIN_PCLK 20
-#define CAM_PIN_D0 4
-#define CAM_PIN_D1 5
-#define CAM_PIN_D2 6
-#define CAM_PIN_D3 7
-#define CAM_PIN_D4 13
-#define CAM_PIN_D5 14
-#define CAM_PIN_D6 21
-#define CAM_PIN_D7 38
+#define CAM_PIN_SIOD 4
+#define CAM_PIN_SIOC 5
+#define CAM_PIN_VSYNC 6
+#define CAM_PIN_HREF 7
+#define CAM_PIN_PCLK 13
+#define CAM_PIN_D0 11
+#define CAM_PIN_D1 9
+#define CAM_PIN_D2 8
+#define CAM_PIN_D3 10
+#define CAM_PIN_D4 12
+#define CAM_PIN_D5 18
+#define CAM_PIN_D6 17
+#define CAM_PIN_D7 16
