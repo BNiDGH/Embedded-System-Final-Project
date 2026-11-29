@@ -4,6 +4,8 @@ const NOTIFY = { mock: 'จำลอง', sent: 'ส่งแล้ว', failed:
 const KIND = { fan: 'พัดลม', ai: 'AI → servo', pick: 'หยิบเสื้อ', estop: 'หยุดฉุกเฉิน',
                humidity: 'ความชื้น', gas: 'ก๊าซ', boot: 'เริ่มระบบ' };
 const fmtTime = ts => new Date(Number(ts) * 1000).toLocaleTimeString('th-TH', { hour12: false });
+const fmtMinute = ts => new Date(Number(ts) * 1000).toLocaleTimeString('th-TH',
+  { hour: '2-digit', minute: '2-digit', hour12: false });
 const num = v => (v === '' || v === null || v === undefined) ? null : Number(v);
 const show = (v, digits, unit) => {
   const n = num(v);
@@ -29,6 +31,7 @@ let state = null;
 const PAGES = {
   wardrobe: ['สถานะตู้เสื้อผ้า', 'จำนวนครั้งที่แต่ละชุดถูกหยิบไปใส่'],
   system: ['ภาพรวมระบบ', 'เส้นทางข้อมูล เซนเซอร์ และการตัดสินใจบน gateway'],
+  cloud: ['คลาวด์', 'ชั้นเก็บข้อมูล: backend, คิวรอเขียน และเวลาตอบสนอง'],
   raw: ['Raw data', 'แถวดิบที่ไหลจาก gateway ขึ้น cloud แบบเรียลไทม์'],
 };
 
@@ -257,6 +260,146 @@ function renderEvents(s) {
   });
 }
 
+/* ----------------------------------------------------------------- cloud */
+
+function renderCloudError(msg) {
+  $('cloudLive').className = 'live off';
+  $('cloudLiveText').textContent = 'โหลดสถานะ cloud ไม่ได้: ' + msg;
+  $('cloudStats').replaceChildren();
+  $('cloudChart').replaceChildren(h('div', { class: 'empty' }, 'ยังโหลดข้อมูลไม่ได้'));
+  $('cloudChartFoot').replaceChildren();
+  $('cloudNodes').replaceChildren(h('tr', {}, h('td', { colspan: '4' }, 'ยังโหลดข้อมูลไม่ได้')));
+  $('cloudLink').replaceChildren();
+  $('cloudEvents').replaceChildren(h('div', { class: 'empty' }, 'ยังโหลดข้อมูลไม่ได้'));
+}
+
+/* กราฟแท่ง: จำนวนแถวดิบที่ cloud รับเข้าต่อนาที (ข้อมูลจาก /api/activity) */
+let lastChartAt = 0;
+
+function renderChart(a) {
+  const box = $('cloudChart');
+  box.replaceChildren();
+  const foot = $('cloudChartFoot');
+  foot.replaceChildren();
+
+  if (!a || !a.ok) {
+    box.append(h('div', { class: 'empty' }, 'โหลดกราฟไม่ได้: ' + ((a && a.error) || 'ไม่ทราบสาเหตุ')));
+    $('cloudChartHint').textContent = '30 นาทีล่าสุด';
+    return;
+  }
+
+  const buckets = a.buckets || [];
+  const max = Math.max(1, ...buckets.map(b => b.count));
+  const total = buckets.reduce((sum, b) => sum + b.count, 0);
+
+  buckets.forEach(b => {
+    box.append(h('div', {
+      class: 'col' + (b.count ? '' : ' zero'),
+      title: `${fmtMinute(b.minute)} · ${b.count} แถว`,
+    }, h('i', { style: `height:${b.count ? Math.max(4, Math.round(b.count / max * 100)) : 2}%` })));
+  });
+
+  $('cloudChartHint').textContent =
+    `${buckets.length} นาทีล่าสุด · รวม ${total} แถว · สูงสุด ${max} แถว/นาที`;
+  foot.replaceChildren(
+    h('span', {}, buckets.length ? fmtMinute(buckets[0].minute) : '—'),
+    h('span', {}, `รวม ${total} แถว`),
+    h('span', {}, buckets.length ? fmtMinute(buckets[buckets.length - 1].minute) : '—'));
+}
+
+async function tickChart(force) {
+  const now = Date.now();
+  if (!force && now - lastChartAt < 8000) return;
+  lastChartAt = now;
+  try {
+    const res = await fetch('/api/activity?minutes=30', { cache: 'no-store' });
+    renderChart(await res.json());
+  } catch (e) {
+    renderChart({ ok: false, error: String(e) });
+  }
+}
+
+function renderCloud(s) {
+  const cloud = s.cloud || {};
+  const rows = s.rows || [];
+  const newest = rows[0];
+  const age = newest ? Math.max(0, s.now - Number(newest.ts)) : null;
+
+  const live = $('cloudLive');
+  live.className = 'live' +
+    (cloud.error || age === null ? ' off' : age < 6 ? ' on' : ' stale');
+  $('cloudLiveText').textContent = cloud.error
+    ? 'cloud รายงานปัญหา: ' + cloud.error
+    : `cloud (${cloud.backend || '—'}) ตอบปกติ` +
+      (s.latency_ms != null ? ` · ตอบใน ${s.latency_ms} ms` : '') +
+      (age === null ? ' · ยังไม่มีแถว' : ` · แถวล่าสุด ${age.toFixed(1)} วินาทีที่แล้ว`);
+
+  $('cloudStats').replaceChildren(
+    h('div', { class: 'stat' + (cloud.backend ? ' used' : '') },
+      h('div', { class: 'k' }, 'backend'),
+      h('div', { class: 'v', style: 'font-size:1rem;line-height:1.6' }, cloud.backend || '—',
+        cloud.detail ? h('small', {}, cloud.detail) : null)),
+    h('div', { class: 'stat' }, h('div', { class: 'k' }, 'แถวทั้งหมด'),
+      h('div', { class: 'v' }, cloud.rows || 0, h('small', {}, 'แถว'))),
+    h('div', { class: 'stat' }, h('div', { class: 'k' }, 'รอเขียนลงชีต'),
+      h('div', { class: 'v' }, cloud.pending || 0, h('small', {}, 'แถว'))),
+    h('div', { class: 'stat' }, h('div', { class: 'k' }, 'ตอบสนอง'),
+      h('div', { class: 'v' }, s.latency_ms == null ? '—' : s.latency_ms,
+        s.latency_ms == null ? null : h('small', {}, 'ms'))),
+    h('div', { class: 'stat' }, h('div', { class: 'k' }, 'เหตุการณ์ (15 ล่าสุด)'),
+      h('div', { class: 'v' }, (s.events || []).length, h('small', {}, 'รายการ'))),
+  );
+
+  // รวมแถวที่ cloud ส่งมา เป็นยอดต่ออุปกรณ์
+  const byNode = new Map();
+  rows.forEach(r => {
+    const id = r.node_id || '—';
+    const g = byNode.get(id) || { count: 0, last: r };
+    g.count += 1;
+    if (Number(r.ts) > Number(g.last.ts)) g.last = r;
+    byNode.set(id, g);
+  });
+
+  const body = $('cloudNodes');
+  body.replaceChildren();
+  if (!byNode.size) {
+    body.append(h('tr', {}, h('td', { colspan: '4' }, 'ยังไม่มีแถวใน cloud')));
+  } else {
+    [...byNode.entries()]
+      .sort((a, b) => Number(b[1].last.ts) - Number(a[1].last.ts))
+      .forEach(([id, g]) => {
+        body.append(h('tr', {},
+          h('td', {}, h('strong', {}, id)),
+          h('td', { class: 'num' }, g.count + ' แถว'),
+          h('td', { class: 'num' }, fmtTime(g.last.ts)),
+          h('td', { class: 'num' }, Math.max(0, s.now - Number(g.last.ts)).toFixed(1) + ' วินาที')));
+      });
+  }
+
+  $('cloudLink').replaceChildren(
+    row('cloud', s.cloud_url || '—', cloud.backend || '', false),
+    row('AI', s.ai_url || '—', aiText(s), false),
+    row('หน้าต่างข้อมูล', `${rows.length} แถวล่าสุด`, 'ที่ cloud ส่งให้ dashboard', false),
+    row('backend detail', cloud.detail || '—', '', false),
+    row('error ล่าสุด', cloud.error || 'ไม่มี',
+      cloud.error ? 'ตรวจ CLOUD_URL และ service cloud' : '', !!cloud.error),
+  );
+
+  const evBox = $('cloudEvents');
+  evBox.replaceChildren();
+  if (!(s.events || []).length) {
+    evBox.append(h('div', { class: 'empty' }, 'ยังไม่มีเหตุการณ์ใน cloud'));
+    return;
+  }
+  s.events.forEach(e => {
+    evBox.append(h('div', { class: 'msg' },
+      h('div', {}, e.text),
+      h('div', { class: 'meta' },
+        `${fmtTime(e.ts)} · ${KIND[e.kind] || e.kind} · ${e.node_id}` +
+        (e.notify ? ' · Discord: ' + (NOTIFY[e.notify] || e.notify) : ''))));
+  });
+}
+
 /* ------------------------------------------------------------- raw data */
 
 function renderRaw(s) {
@@ -293,11 +436,13 @@ function renderRaw(s) {
   } else {
     rows.forEach((r, i) => {
       const isGw = r.node_id === 'CB302';
+      // แถว gateway ก็มีค่าเซนเซอร์ได้ (เติมจาก node ล่าสุด) — แสดงเมื่อมีจริง
+      const hasSensors = r.temp !== undefined && r.temp !== null && r.temp !== '';
       body.append(h('tr', { class: i === 0 ? 'fresh' : '' },
         h('td', { class: 'num' }, fmtTime(r.ts)),
         h('td', {}, h('strong', {}, r.node_id)),
-        h('td', { class: 'num' }, isGw ? '—' : `${show(r.temp, 1, ' °C')} / ${show(r.hum, 0, ' %')}`),
-        h('td', { class: 'num' }, isGw ? '—' : `${show(r.gas, 0)} / ${show(r.lux, 0, ' lx')}`),
+        h('td', { class: 'num' }, isGw && !hasSensors ? '—' : `${show(r.temp, 1, ' °C')} / ${show(r.hum, 0, ' %')}`),
+        h('td', { class: 'num' }, isGw && !hasSensors ? '—' : `${show(r.gas, 0)} / ${show(r.lux, 0, ' lx')}`),
         h('td', { class: 'num' }, isGw ? `${show(r.dist_cm, 0, ' cm')} ${Number(r.person) ? '· มีคน' : ''}` : '—'),
         h('td', { class: 'num' }, isGw ? `${Number(r.fan) ? 'ON' : 'off'} / ${show(r.servo, 0, '°')}` : '—'),
         h('td', {}, r.note || '')));
@@ -346,6 +491,7 @@ async function tick() {
       $('flow').replaceChildren(h('div', { class: 'empty' }, 'ยังโหลดข้อมูลไม่ได้: ' + (state.error || 'ไม่ทราบสาเหตุ')));
       $('wardrobeSummary').replaceChildren();
       $('wardrobe').replaceChildren(h('div', { class: 'empty' }, 'โหลดข้อมูลจาก cloud ไม่ได้'));
+      renderCloudError(state.error || 'ไม่ทราบสาเหตุ');
       return;
     }
 
@@ -362,10 +508,13 @@ async function tick() {
 
     renderWardrobe(state);
     renderFlow(state); renderNodes(state); renderGateway(state); renderEvents(state);
+    renderCloud(state);
     renderRaw(state);
+    if (currentPage() === 'cloud') tickChart();
   } catch (e) {
     $('status').className = 'pill bad';
     $('statusText').textContent = 'เชื่อมต่อ dashboard server ไม่ได้';
+    renderCloudError(String(e));
   }
 }
 

@@ -40,8 +40,9 @@ Apps Script ใช้เวลา 2–5 วินาทีต่อการเ�
 |---|---|---|---|
 | POST | `/cloud/rows` | gateway | ทีละแถวหรือ `{"rows":[...]}` |
 | POST | `/cloud/events` | gateway | ส่ง Discord ถ้า `kind` อยู่ใน `NOTIFY_KINDS` |
-| POST | `/api/pick` | gateway | นับครั้งหยิบ; cooldown ตาม `PICK_COOLDOWN_S` |
+| POST | `/api/pick` | gateway | นับครั้งหยิบ — gateway ส่ง 1 ครั้งต่อชุดจับภาพ 20 s; cloud กันซ้ำอีกชั้นด้วย `PICK_COOLDOWN_S` |
 | GET | `/api/state` | dashboard | ข้อมูลรวม + รายชื่อบอร์ด + ยอดเสื้อผ้า |
+| GET | `/api/rows-per-minute` | dashboard | จำนวนแถวดิบที่รับเข้าต่อนาที (กราฟหน้า cloud) |
 | POST | `/api/estop` | dashboard | ส่งต่อไปยัง `GATEWAY_URL/estop` |
 | POST | `/api/reset` | dashboard | ล้างยอด; โหมด SQLite ล้างแถวด้วย |
 
@@ -49,8 +50,9 @@ Apps Script ใช้เวลา 2–5 วินาทีต่อการเ�
 
 ## จำนวนครั้งที่หยิบ
 
-gateway ส่ง `/api/pick` เฉพาะตอน "ไม่มีคน → มีคน" (rising edge) แล้ว cloud
-ยังกันนับซ้ำด้วย cooldown 5 วินาทีต่อ node ยอดเก็บในตาราง `wardrobe`
+gateway ส่ง `/api/pick` 1 ครั้งต่อ 1 ชุดจับภาพ (กล้องรัน 20 วินาทีแล้วสรุปป้ายที่เจอบ่อยที่สุด)
+หลังจากนั้นต้องพ้นระยะและเว้นอย่างน้อย 60 วินาทีจึงเริ่มชุดใหม่; cloud
+ยังกันนับซ้ำอีกชั้นด้วย cooldown 5 วินาทีต่อ node ยอดเก็บในตาราง `wardrobe`
 (ชื่อต้องตรงกับ `ai/garment.py` ถ้า AI คืนชื่อใหม่ cloud จะเพิ่มแถวให้เอง)
 
 ## ไฟล์

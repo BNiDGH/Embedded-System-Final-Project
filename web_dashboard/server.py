@@ -6,6 +6,7 @@ dashboard เป็นชั้นอ่านข้อมูลเท่าน�
 รัน:  uvicorn server:app --host 0.0.0.0 --port 8080
 แล้วเปิด http://127.0.0.1:8080
 """
+import time
 from pathlib import Path
 
 import requests
@@ -41,11 +42,14 @@ def index():
 def state():
     """ข้อมูลจาก cloud + สถานะ AI (ถ้า AI ไม่ตอบ ยังแสดง dashboard ได้)"""
     try:
+        t0 = time.perf_counter()
         r = requests.get("%s/api/state" % config.CLOUD_URL, timeout=config.HTTP_TIMEOUT_S)
         r.raise_for_status()
         data = r.json()
+        latency_ms = round((time.perf_counter() - t0) * 1000)
     except Exception as e:
-        return {"ok": False, "error": "cloud ตอบไม่ได้: %s" % e}
+        return {"ok": False, "error": "cloud ตอบไม่ได้: %s" % e,
+                "cloud_url": config.CLOUD_URL, "ai_url": config.AI_URL}
 
     try:
         ai = requests.get("%s/health" % config.AI_URL, timeout=1.5).json()
@@ -54,6 +58,10 @@ def state():
 
     data["ok"] = True
     data["ai"] = ai
+    # ใช้ในหน้า "คลาวด์" ของ dashboard: วัดเวลาที่ cloud ตอบ + ที่อยู่ที่ยิงไป
+    data["latency_ms"] = latency_ms
+    data["cloud_url"] = config.CLOUD_URL
+    data["ai_url"] = config.AI_URL
     return data
 
 
@@ -77,6 +85,19 @@ def reset():
         return r.json()
     except Exception as ex:
         return {"ok": False, "error": str(ex)}
+
+
+@app.get("/api/activity")
+def activity(minutes: int = 30):
+    """กราฟแถวต่อนาที: proxy ไป cloud /api/rows-per-minute"""
+    try:
+        r = requests.get("%s/api/rows-per-minute" % config.CLOUD_URL,
+                         params={"minutes": max(1, min(180, minutes))},
+                         timeout=config.HTTP_TIMEOUT_S)
+        r.raise_for_status()
+        return r.json()
+    except Exception as ex:
+        return {"ok": False, "error": "cloud ตอบไม่ได้: %s" % ex}
 
 
 @app.get("/health")

@@ -12,6 +12,7 @@ venv/
 # runtime data
 *.db
 *.sqlite3
+logs/
 
 # arduino / platformio build output
 board/build/
