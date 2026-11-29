@@ -1,0 +1,208 @@
+"""เปิด WearWise ทั้งชุดด้วยคำสั่งเดียว
+
+เริ่มตามลำดับ: cloud (8000) -> AI (8001) -> dashboard (8080) [-> แผงแจ้งเตือน]
+รอจนแต่ละชั้นตอบจริงก่อนไปต่อ แล้วพิมพ์สถานะจาก cloud ทุก 10 วินาที
+กด Ctrl+C (หรือครบ --minutes) แล้วเก็บโปรเซสลูกทั้งหมดให้เอง ไม่มีพอร์ตค้าง
+
+รัน (ใช้ python ตัวไหนก็ได้ สคริปต์จะเลือก .venv ให้เองถ้ามี):
+    python run.py                  # cloud + AI + dashboard
+    python run.py --open           # เปิดเบราว์เซอร์ที่ dashboard ให้ด้วย
+    python run.py --panel          # เปิดแผงแจ้งเตือน/E-stop ในหน้าต่างเดียวกัน
+    python run.py --minutes 10     # หยุดเองหลัง 10 นาที
+
+log ของแต่ละชั้นอยู่ที่ logs/cloud.log, logs/ai.log, logs/dashboard.log
+"""
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+BASE = Path(__file__).parent
+LOGS = BASE / "logs"
+CLOUD = "http://127.0.0.1:8000"
+AI = "http://127.0.0.1:8001"
+DASH = "http://127.0.0.1:8080"
+
+READY = {"cloud": 40, "ai": 120, "dashboard": 40, "panel": 15}
+
+
+def child_python():
+    """ใช้ .venv ของโปรเจกต์ถ้ามี (ผู้ใช้อาจเรียกด้วย python ระบบ)"""
+    venv = BASE / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if venv.exists() and Path(sys.executable).resolve() != venv.resolve():
+        return str(venv)
+    return sys.executable
+
+
+def port_free(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.3)
+        return s.connect_ex(("127.0.0.1", port)) != 0
+
+
+def get_json(url, timeout=3):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return json.load(r)
+
+
+def wait_http(name, url, accept, proc=None, timeout=60):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            print("  [!!] %s หยุดก่อนพร้อม (exit %s)" % (name, proc.returncode))
+            return None
+        try:
+            data = get_json(url)
+            if accept(data):
+                print("  [ok] %s พร้อม" % name)
+                return data
+            last = data
+        except Exception as e:
+            last = e
+        time.sleep(0.5)
+    print("  [!!] %s ไม่พร้อมภายใน %d วิ (ล่าสุด: %s)" % (name, timeout, last))
+    return None
+
+
+def spawn(name, script, args, cwd, env):
+    LOGS.mkdir(exist_ok=True)
+    log = open(LOGS / ("%s.log" % name), "w", encoding="utf-8")
+    print("  เริ่ม %s ..." % name)
+    p = subprocess.Popen([child_python(), "-u", script] + args, cwd=str(cwd),
+                         env=env, stdout=log, stderr=subprocess.STDOUT)
+    return p, log
+
+
+def kill_tree(proc):
+    if proc is None or proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except Exception:
+        proc.kill()
+
+
+def tail(path, lines=8):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return "".join(f.readlines()[-lines:]).rstrip()
+    except OSError:
+        return ""
+
+
+def main():
+    ap = argparse.ArgumentParser(description="เปิด WearWise: cloud + AI + dashboard (+ แผงแจ้งเตือน)")
+    ap.add_argument("--open", action="store_true", help="เปิด dashboard ในเบราว์เซอร์เมื่อพร้อม")
+    ap.add_argument("--panel", action="store_true", help="เปิด popup_watch.py (แผงแจ้งเตือน + E-stop)")
+    ap.add_argument("--minutes", type=float, default=0, help="หยุดเองหลัง N นาที (0 = จนกด Ctrl+C)")
+    ap.add_argument("--no-dashboard", action="store_true", help="ไม่เปิด dashboard (เฉพาะ cloud + AI)")
+    a = ap.parse_args()
+
+    print("ตรวจพอร์ต ...")
+    busy = [p for p in (8000, 8001, 8080) if not port_free(p)]
+    if busy:
+        print("  [!!] พอร์ต %s ถูกใช้อยู่ — ปิดตัวที่รันค้างก่อน (หรือดู logs/)" %
+              ", ".join(str(p) for p in busy))
+        return 1
+    print("  [ok] 8000, 8001, 8080 ว่าง")
+
+    env = dict(os.environ)
+    procs, logs = [], []
+    try:
+        p, lg = spawn("cloud", "app.py", [], BASE / "cloud", env)
+        procs.append(p); logs.append(lg)
+        if not wait_http("cloud", CLOUD + "/health", lambda d: d.get("ok"), p, READY["cloud"]):
+            print(tail(LOGS / "cloud.log"))
+            return 1
+
+        p, lg = spawn("ai", "app.py", [], BASE / "ai", env)
+        procs.append(p); logs.append(lg)
+        info = wait_http("ai", AI + "/health", lambda d: "backend" in d, p, READY["ai"])
+        if not info:
+            print(tail(LOGS / "ai.log"))
+            return 1
+        print("      AI backend: %s" % info.get("backend"))
+
+        if not a.no_dashboard:
+            p, lg = spawn("dashboard", "server.py", [], BASE / "web_dashboard", env)
+            procs.append(p); logs.append(lg)
+            if not wait_http("dashboard", DASH + "/api/state", lambda d: isinstance(d, dict), p,
+                             READY["dashboard"]):
+                print(tail(LOGS / "dashboard.log"))
+                return 1
+
+        if a.panel:
+            # แผงแจ้งเตือนเป็น GUI: เปิดหลัง cloud พร้อมแล้วเท่านั้น
+            p, lg = spawn("panel", "popup_watch.py", ["--cloud", CLOUD], BASE / "web_dashboard", env)
+            procs.append(p); logs.append(lg)
+            time.sleep(2)
+            if p.poll() is not None:
+                print("  [!!] แผงแจ้งเตือนปิดเอง (exit %s) — ดู logs/panel.log" % p.returncode)
+                return 1
+            print("  [ok] แผงแจ้งเตือนเปิดอยู่")
+
+        print("\ncloud     : %s" % CLOUD)
+        print("AI        : %s/health" % AI)
+        if not a.no_dashboard:
+            print("dashboard : %s" % DASH)
+        if a.open and not a.no_dashboard:
+            webbrowser.open(DASH)
+        print("\nกำลังรัน — หยุดด้วย Ctrl+C%s\n" % (
+            " หรือครบ %.1f นาที" % a.minutes if a.minutes else ""))
+
+        started = time.time()
+        while True:
+            time.sleep(5)
+            for proc, name in zip(procs, ("cloud", "ai", "dashboard", "panel")):
+                if proc.poll() is not None:
+                    if name == "node" or name == "panel":
+                        continue
+                    print("\n[!!] %s หยุดเอง (exit %s) — log ล่าสุด:" % (name, proc.returncode))
+                    print(tail(LOGS / ("%s.log" % name)))
+                    return 1
+            if a.minutes and (time.time() - started) >= a.minutes * 60:
+                print("\nครบเวลา %.1f นาที — ปิดทั้งหมด" % a.minutes)
+                return 0
+
+            try:
+                s = get_json(CLOUD + "/api/state")
+            except Exception as e:
+                print("[!] อ่าน state จาก cloud ไม่ได้: %s" % e)
+                continue
+
+            live = [n["id"] for n in s.get("nodes", []) if n.get("online")]
+            gw = "online" if s.get("gateway", {}).get("online") else "offline"
+            print("%s | node: %s | gateway: %s | แถว: %d | เหตุการณ์: %d" % (
+                time.strftime("%H:%M:%S"), ", ".join(live) or "-", gw,
+                len(s.get("rows", [])), len(s.get("events", []))))
+    except KeyboardInterrupt:
+        print("\nกด Ctrl+C — ปิดทั้งหมด")
+        return 0
+    finally:
+        for p in reversed(procs):
+            kill_tree(p)
+        for lg in logs:
+            lg.close()
+        print("เก็บโปรเซสเรียบร้อย (log: logs/)")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
