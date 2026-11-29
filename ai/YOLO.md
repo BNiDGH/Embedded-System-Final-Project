@@ -138,6 +138,8 @@ EOF
 - `board/gateway/config.h` → `AI_URL` ต้องชี้ IP:พอร์ตของเครื่องที่รัน AI
   (ค่าเริ่มต้น `http://192.168.1.50:8001`)
 - gateway ส่ง `POST /ai/aim` ทุก 4 วิเมื่อตรวจพบคนใกล้ (< `PERSON_CM` 80 ซม.)
+  โดยรันต่อเนื่อง `AI_SESSION_MS` 20 วิต่อชุด แล้วสรุปผลทุกเฟรมเป็น 1 ครั้งหยิบ
+  (ต้องพ้นระยะและเว้น 60 วิก่อนเริ่มชุดใหม่)
 - `found=false` → servo กลับมุมปลอดภัย `SERVO_SAFE` (90°)
 - `found=true` → `angle = SERVO_MIN + x_norm × (SERVO_MAX − SERVO_MIN)` = 20°–160°
 - ทุก request แนบ `X-Auth-Token` ถ้าตั้ง `API_TOKEN` ไว้ ต้องตรงกับ `INGEST_TOKEN` ใน `ai/.env`

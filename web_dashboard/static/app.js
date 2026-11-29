@@ -436,11 +436,13 @@ function renderRaw(s) {
   } else {
     rows.forEach((r, i) => {
       const isGw = r.node_id === 'CB302';
+      // แถว gateway ก็มีค่าเซนเซอร์ได้ (เติมจาก node ล่าสุด) — แสดงเมื่อมีจริง
+      const hasSensors = r.temp !== undefined && r.temp !== null && r.temp !== '';
       body.append(h('tr', { class: i === 0 ? 'fresh' : '' },
         h('td', { class: 'num' }, fmtTime(r.ts)),
         h('td', {}, h('strong', {}, r.node_id)),
-        h('td', { class: 'num' }, isGw ? '—' : `${show(r.temp, 1, ' °C')} / ${show(r.hum, 0, ' %')}`),
-        h('td', { class: 'num' }, isGw ? '—' : `${show(r.gas, 0)} / ${show(r.lux, 0, ' lx')}`),
+        h('td', { class: 'num' }, isGw && !hasSensors ? '—' : `${show(r.temp, 1, ' °C')} / ${show(r.hum, 0, ' %')}`),
+        h('td', { class: 'num' }, isGw && !hasSensors ? '—' : `${show(r.gas, 0)} / ${show(r.lux, 0, ' lx')}`),
         h('td', { class: 'num' }, isGw ? `${show(r.dist_cm, 0, ' cm')} ${Number(r.person) ? '· มีคน' : ''}` : '—'),
         h('td', { class: 'num' }, isGw ? `${Number(r.fan) ? 'ON' : 'off'} / ${show(r.servo, 0, '°')}` : '—'),
         h('td', {}, r.note || '')));

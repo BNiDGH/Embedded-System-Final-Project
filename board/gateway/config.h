@@ -66,6 +66,10 @@
 #define SERVO_MIN_US 1000
 #define SERVO_MAX_US 2000
 
+// ถือว่า "ข้อมูล node ยังสด" ภายในเวลานี้ ใช้ทั้งตอนตัดสินพัดลม (เวอร์ชัน 1)
+// และตอนเติมค่าเซนเซอร์ลงแถวของ gateway
+#define NODE_TIMEOUT_MS (10UL * 1000UL)
+
 // ---------- ตรรกะพัดลม (เวอร์ชัน 1 เท่านั้น: อยู่บน gateway จึงตอบสนองได้ทันที) ----------
 #if !FAN_ON_NODE
 #define HUM_ON 75.0f
@@ -73,7 +77,6 @@
 #define GAS_ON 450.0f
 #define GAS_OFF 350.0f
 #define FAN_MAX_ON_MS (180UL * 1000UL)
-#define NODE_TIMEOUT_MS (10UL * 1000UL)
 #endif
 
 // ---------- จังหวะงาน ----------
@@ -81,6 +84,17 @@
 #define GATEWAY_ROW_MS 2000
 #define AI_INTERVAL_MS 4000
 #define PERSON_CM 80.0f
+
+/*
+ * ---------- ชุดจับภาพ = 1 ครั้งที่หยิบ ----------
+ * เมื่อมีคนอยู่ในระยะ (HC-SR04 < PERSON_CM) ให้รันกล้องต่อเนื่อง AI_SESSION_MS
+ * แล้วสรุปผลทุกเฟรมเป็น "1 ชุด" (ป้ายที่เจอบ่อยที่สุด) และนับหยิบ 1 ครั้ง
+ * หลังสรุปแล้วต้องพ้นระยะก่อน และผ่านไป PICK_COOLDOWN_MS จึงเริ่มชุดใหม่ได้
+ * กันคนยืนแช่หน้าตู้แล้วนับหยิบซ้ำทุกครั้งที่ AI เห็น
+ */
+#define AI_SESSION_MS (20UL * 1000UL)    // ความยาวชุดจับภาพ
+#define PICK_COOLDOWN_MS (60UL * 1000UL) // เว้นขั้นต่ำหลังจบชุดก่อนเริ่มชุดใหม่
+#define PICK_MAX_LABELS 8                // จำนวนป้ายที่จำได้ต่อชุด
 #define HTTP_TIMEOUT_MS 5000
 
 /*

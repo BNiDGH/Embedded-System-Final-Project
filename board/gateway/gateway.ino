@@ -418,7 +418,8 @@ static void spoolCompactTick() {
 }
 
 static void postEvent(const char *kind, const String &text) {
-  StaticJsonDocument<384> d;
+  // ข้อความภาษาไทยยาวได้ถึง ~200 ไบต์ (ชื่อเสื้อผ้า 60 ไบต์ + คำอธิบาย) จึงใช้ 512
+  StaticJsonDocument<512> d;
   d["node_id"] = GATEWAY_ID;
   d["kind"] = kind;
   d["text"] = text;
@@ -703,11 +704,12 @@ static void countPick(const String &label) {
 
 static uint32_t lastAiEventMs = 0;
 
-static void aimCamera(bool approach) {
+// คืน true เมื่อ AI เจอเป้าและได้ป้ายมาใน labelOut (ใช้โหวตสรุปเป็น 1 ชุด)
+static bool aimCamera(bool approach, String &labelOut) {
 #if WEARWISE_CAMERA
-  if (!cameraReady) return;
+  if (!cameraReady) return false;
   String frame = captureBase64Jpeg();
-  if (frame.length() == 0) return;
+  if (frame.length() == 0) return false;
 
   // ภาพ base64 ใหญ่หลายกิโลไบต์ จึงต้องใช้ document แบบจองจาก heap
   // (StaticJsonDocument ขนาดคงที่จะเก็บภาพไม่ลงและตัดฟิลด์ทิ้งเงียบ ๆ)
@@ -726,24 +728,24 @@ static void aimCamera(bool approach) {
   {
     HTTPClient http;
     http.setTimeout(HTTP_TIMEOUT_MS);
-    if (!http.begin(String(AI_URL) + "/ai/aim")) return;
+    if (!http.begin(String(AI_URL) + "/ai/aim")) return false;
     http.addHeader("Content-Type", "application/json");
     if (strlen(API_TOKEN) > 0) http.addHeader("X-Auth-Token", API_TOKEN);
     int code = http.POST(body);
     if (code < 200 || code >= 300) {
       http.end();
       postEvent("ai", "เรียก AI ไม่สำเร็จ HTTP " + String(code));
-      return;
+      return false;
     }
     DeserializationError err = deserializeJson(r, http.getStream());
     http.end();
-    if (err) return;
+    if (err) return false;
   }
 
   if (!r["found"].as<bool>()) {
     servoAngle = SERVO_SAFE;
     postEvent("ai", "AI ไม่พบเป้า กล้องกลับมุมปลอดภัย");
-    return;
+    return false;
   }
 
   float x = r["x_norm"] | 0.5f;
@@ -765,10 +767,70 @@ static void aimCamera(bool approach) {
   }
   Serial.printf("[ai] %s\n", text);
 
-  if (approach) countPick(String((const char *)(r["label"] | "")));
+  // ยังไม่นับหยิบตรงนี้: task AI จะโหวตทุกเฟรมแล้วสรุปเป็น 1 ชุดตอนจบ 20 วินาที
+  labelOut = String((const char *)(r["label"] | ""));
+  return true;
 #else
   (void)approach;
+  (void)labelOut;
+  return false;
 #endif
+}
+
+// ---------------------------------------------------- สรุปชุดจับภาพ (1 ชุด = 1 ครั้งหยิบ)
+
+struct PickVote {
+  char label[64];  // ชื่อเสื้อผ้าเป็นภาษาไทยได้ 20 ตัวอักษร = 60 ไบต์
+  uint8_t frames;
+};
+
+static PickVote pickVotes[PICK_MAX_LABELS];
+static uint8_t pickVoteUsed = 0;
+static uint16_t sessionFrames = 0;
+
+static void pickVotesReset() {
+  memset(pickVotes, 0, sizeof(pickVotes));
+  pickVoteUsed = 0;
+  sessionFrames = 0;
+}
+
+static void pickVoteAdd(const String &label) {
+  if (!label.length()) return;
+  for (uint8_t i = 0; i < pickVoteUsed; i++) {
+    if (strcmp(label.c_str(), pickVotes[i].label) == 0) {
+      if (pickVotes[i].frames < 255) pickVotes[i].frames++;
+      return;
+    }
+  }
+  if (pickVoteUsed >= PICK_MAX_LABELS) return;
+  const size_t n = sizeof(pickVotes[0].label) - 1;
+  strncpy(pickVotes[pickVoteUsed].label, label.c_str(), n);
+  pickVotes[pickVoteUsed].label[n] = '\0';
+  pickVotes[pickVoteUsed].frames = 1;
+  pickVoteUsed++;
+}
+
+// สรุปทั้งชุดเป็นป้ายเดียว (ป้ายที่ AI เห็นบ่อยที่สุด) แล้วนับหยิบ 1 ครั้ง
+static void aiSessionFinish() {
+  uint8_t best = 0;
+  for (uint8_t i = 1; i < pickVoteUsed; i++) {
+    if (pickVotes[i].frames > pickVotes[best].frames) best = i;
+  }
+  if (!pickVoteUsed) {
+    char none[200];
+    snprintf(none, sizeof(none), "จับภาพ %u วินาทีแล้วไม่พบเสื้อผ้า — ไม่นับเป็นชุดใหม่",
+             (unsigned)(AI_SESSION_MS / 1000));
+    postEvent("ai", none);
+    return;
+  }
+
+  char text[320];
+  snprintf(text, sizeof(text), "สรุป %u วินาที: %s (%u/%u เฟรม) — นับเป็น 1 ชุด",
+           (unsigned)(AI_SESSION_MS / 1000), pickVotes[best].label,
+           (unsigned)pickVotes[best].frames, (unsigned)sessionFrames);
+  postEvent("ai", text);
+  Serial.printf("[ai] %s\n", text);
+  countPick(String(pickVotes[best].label));
 }
 
 // --------------------------------------------------------------- tasks
@@ -857,7 +919,31 @@ static void taskControl(void *) {
       d["fan"] = fanOn ? 1 : 0;
       d["servo"] = servoAngle;
       d["estop"] = estopOn ? 1 : 0;
-      d["hop_ms"] = 0;
+
+      // ให้ทุกบรรทัดที่ขึ้น cloud มี temp/hum/gas/lux ครบชุดในบรรทัดเดียว:
+      // เติมค่าจาก node ล่าสุดที่ยังสด (ถ้า node ขาดเกิน NODE_TIMEOUT_MS จะไม่เติม
+      // เพื่อไม่ให้ค่าเก่าค้างกลายเป็นค่าปัจจุบัน)
+      float nodeTemp = 0, nodeHum = 0, nodeGas = 0, nodeLux = 0, nodeHop = 0;
+      bool nodeFresh;
+      portENTER_CRITICAL(&nodeMux);
+      nodeFresh = nodeState.valid && (now - nodeState.lastSeen < NODE_TIMEOUT_MS);
+      if (nodeFresh) {
+        nodeTemp = nodeState.temp;
+        nodeHum = nodeState.hum;
+        nodeGas = nodeState.gas;
+        nodeLux = nodeState.lux;
+        nodeHop = nodeState.hopMs;
+      }
+      portEXIT_CRITICAL(&nodeMux);
+      if (nodeFresh) {
+        d["temp"] = nodeTemp;
+        d["hum"] = nodeHum;
+        d["gas"] = nodeGas;
+        d["lux"] = nodeLux;
+        d["hop_ms"] = nodeHop;
+      } else {
+        d["hop_ms"] = 0;
+      }
       d["note"] = fanReason;
       pushRow(false, d);
     }
@@ -866,22 +952,71 @@ static void taskControl(void *) {
   }
 }
 
-// เรียก AI ตอนมีคนเข้ามา (rising edge) แล้วทวนเป็นระยะระหว่างที่ยังมีคนอยู่
+/*
+ * กล้องทำงานเป็น "ชุด":
+ *   1) มีคนในระยะ + ยังไม่ถึงคิวจับภาพ -> เริ่มชุด ยิง AI ทุก AI_INTERVAL_MS
+ *   2) ครบ AI_SESSION_MS (20 s) -> โหวตทุกเฟรมแล้วสรุปเป็น 1 ชุด + นับหยิบ 1 ครั้ง
+ *   3) ต้องพ้นระยะต่อเนื่อง ~1 s (กัน sensor สะดุด) แล้วผ่าน PICK_COOLDOWN_MS (60 s)
+ *      จึงเริ่มชุดใหม่ได้ — คนยืนแช่หน้าตู้จะไม่ถูกนับซ้ำ
+ */
 static void taskAi(void *) {
   uint32_t lastAi = 0;
+  uint32_t sessionStart = 0;
+  uint32_t lastSessionEnd = 0;
+  uint32_t absentSince = 0;
+  bool sessionOn = false;
+  bool armed = true;  // false = ยังไม่พ้นระยะหลังจบชุด
   bool prevPerson = false;
 
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(200));
-    bool person = personPresent;
-    bool approach = person && !prevPerson;
+    const uint32_t now = millis();
+    const bool person = personPresent;
+    const bool approach = person && !prevPerson;
+
+    if (person) {
+      absentSince = 0;
+    } else if (!absentSince) {
+      absentSince = now ? now : 1;
+    }
+    if (!person && absentSince && (now - absentSince) >= 1000) armed = true;
     prevPerson = person;
 
-    if (estopOn || !person) continue;
-    if (!approach && millis() - lastAi < AI_INTERVAL_MS) continue;
+    if (estopOn) {
+      if (sessionOn) {
+        sessionOn = false;
+        postEvent("ai", "หยุดฉุกเฉิน: ยกเลิกชุดจับภาพ ไม่นับหยิบ");
+      }
+      continue;
+    }
 
-    lastAi = millis();
-    aimCamera(approach);
+    if (!sessionOn) {
+      if (!person || !armed) continue;
+      if (lastSessionEnd && (now - lastSessionEnd) < PICK_COOLDOWN_MS) continue;
+
+      sessionOn = true;
+      sessionStart = now;
+      lastAi = 0;                 // ยิงเฟรมแรกทันที
+      pickVotesReset();
+      postEvent("ai", "เริ่มจับภาพ 20 วินาที (จบแล้วสรุปเป็น 1 ชุด)");
+    }
+
+    if ((now - sessionStart) >= AI_SESSION_MS) {
+      aiSessionFinish();
+      sessionOn = false;
+      lastSessionEnd = now;
+      armed = false;                  // ต้องออกนอกระยะก่อน
+      continue;
+    }
+
+    if (lastAi && (now - lastAi) < AI_INTERVAL_MS) continue;
+    lastAi = now;
+
+    // ส่ง approach=true เฉพาะเฟรมแรกของชุด เพื่อให้ AI/cloud เห็นว่าเป็นจุดเริ่ม
+    const bool firstFrame = (sessionFrames == 0);
+    sessionFrames++;  // นับทุกเฟรมที่ยิง (ตัวหารของ "x/y เฟรม" ในข้อความสรุป)
+    String label;
+    if (aimCamera(approach && firstFrame, label)) pickVoteAdd(label);
   }
 }
 

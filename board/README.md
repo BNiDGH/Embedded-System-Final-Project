@@ -146,6 +146,10 @@ Library Manager: `DHT sensor library` (Adafruit) + `Adafruit Unified Sensor`,
   และตัดไฟเมื่อเปิดต่อเนื่องเกิน 180 s
 - **AI closed loop (M4)**: gateway จับภาพ OV7670 → POST `/ai/aim` → ได้ `x_norm`
   → แปลงเป็นมุม servo (20°–160°) → สั่ง servo จริง
+- **1 ชุด = 1 ครั้งหยิบ**: เมื่อ HC-SR04 เห็นคนในระยะ < `PERSON_CM` gateway จะยิง AI
+  ทุก `AI_INTERVAL_MS` (4 s) ต่อเนื่อง `AI_SESSION_MS` (20 s) แล้วโหวตผลทุกเฟรม
+  สรุปเป็นป้ายเดียวและส่ง `/api/pick` **ครั้งเดียว** หลังจากนั้นต้องพ้นระยะก่อน
+  (ต่อเนื่อง ~1 s) และผ่าน `PICK_COOLDOWN_MS` (60 s) จึงเริ่มชุดใหม่ได้
 - **Store-and-forward (E4)**: ทุก payload ถูกเขียนลง LittleFS ก่อนส่งขึ้น cloud
   ถ้า Wi-Fi/cloud ล่มจะค้างในคิวและส่งเมื่อกลับมา
   - **15 นาทีแรกที่นับจากอัปโหลด cloud สำเร็จครั้งล่าสุด**: เก็บแถวดิบทุกแถว (ระดับวินาที)
@@ -164,12 +168,18 @@ Library Manager: `DHT sensor library` (Adafruit) + `Adafruit Unified Sensor`,
  "gas":310,"lux":120,"hop_ms":8.4,"note":"node -> gateway"}
 ```
 
-`POST /cloud/rows` (แถวของ gateway เอง)
+`POST /cloud/rows` (แถวของ gateway เอง — เติมค่าเซนเซอร์ของ node ล่าสุดมาด้วย)
 
 ```json
-{"ts":1767000002.1,"node_id":"CB302","seq":31,"dist_cm":48.0,"person":1,
- "fan":1,"servo":112,"estop":0,"hop_ms":0,"note":"ความชื้น 78% ถึงเกณฑ์เปิด"}
+{"ts":1767000002.1,"node_id":"CB302","seq":31,"temp":27.4,"hum":58.2,
+ "gas":310,"lux":120,"dist_cm":48.0,"person":1,"fan":1,"servo":112,
+ "estop":0,"hop_ms":8.4,"note":"ความชื้น 78% ถึงเกณฑ์เปิด"}
 ```
+
+ทุกบรรทัดมี `temp`/`hum`/`gas`/`lux` ครบชุดในตัวเอง: แถวของ node มีค่าที่วัดรอบนั้น
+ส่วนแถวของ gateway เติมค่าจาก node ล่าสุดที่ยังสด (ไม่เกิน `NODE_TIMEOUT_MS`)
+ถ้า node หายเกิน 10 s จะเว้นว่างไว้ ไม่ใช่เอาค่าเก่ามาใส่
+และแต่ละแถวถูก POST แยก 1 คำขอ (`{"rows":[...]}` ยังรับได้ แต่เฟิร์มแวร์ไม่ใช้)
 
 `POST /cloud/events` — `{"node_id","kind","text"}` โดย `kind` เป็น
 `fan|ai|pick|estop|boot` และ cloud เป็นคนส่ง Discord ต่อ
