@@ -2,14 +2,54 @@
  * Sensor node NA709: DHT22 + MQ-135 + BH1750 บน ESP32
  *
  * แก้ขาให้ตรงกับสายที่ต่อจริง ถ้าใช้บอร์ดอื่นให้ปรับ MQ135_ADC_MAX เป็น 4095 (ESP32)
- * หมายเหตุ: node ไม่ต้องต่อ Wi-Fi อินเทอร์เน็ต ใช้ ESP-NOW คุยกับ gateway เท่านั้น
- *           จึงไม่มีรหัส Wi-Fi เก็บอยู่ในเฟิร์มแวร์ของ node
+ *
+ * NODE_UPLOAD เลือกทางส่งข้อมูล (ดูคำอธิบายด้านล่าง) ค่าเริ่มต้นคือโหมด 1:
+ * node ต่อ Wi-Fi เดียวกับ gateway เพื่อให้วิทยุอยู่ช่องเดียวกัน แล้วยังส่งผ่าน
+ * ESP-NOW — แก้ปัญหา "node ไม่ส่งข้อมูล" เพราะตั้ง NODE_CHANNEL ไม่ตรงช่อง AP
  */
 #pragma once
 
 #define NODE_ID "NA709"
 
-// ต้องตรงกับช่อง Wi-Fi ของ gateway (gateway ปริ๊นต์ค่าตอนบูต)
+/*
+ * ---------- ทางส่งข้อมูล ----------
+ * 0 = ESP-NOW -> gateway เท่านั้น (node ไม่ต่อ Wi-Fi) — พฤติกรรมเดิม
+ *     ต้องตั้ง NODE_CHANNEL ให้ตรงช่อง Wi-Fi ของ gateway (gateway พิมพ์ตอนบูต)
+ * 1 = node ต่อ Wi-Fi แล้วยังส่ง ESP-NOW ผ่าน gateway (แนะนำ)
+ *     node จะใช้ช่องของ AP อัตโนมัติ จึงไม่ต้องกังวลเรื่อง NODE_CHANNEL
+ * 2 = node ต่อ Wi-Fi แล้ว POST แถวขึ้น cloud เอง (ไม่ต้องมี gateway)
+ *     ใช้เมื่อ ESP-NOW ยังไม่ทำงาน หรืออยากลด hop; cloud ต้องอยู่ในวงเดียวกัน
+ *
+ * โหมด 1/2 ต้องมี secrets.h ในโฟลเดอร์นี้ (คัดลอกจาก secrets.h.example)
+ * ถ้ายังไม่ได้ใส่รหัส Wi-Fi เฟิร์มแวร์จะถอยไปใช้โหมด 0 ให้เอง
+ *
+ * ข้อจำกัดของโหมด 2: node ไม่ได้รับ ack/E-stop จาก gateway แล้ว
+ * (พัดลมฝั่ง node ยังตัดสินเองได้ตามปกติถ้า FAN_ON_NODE 1)
+ */
+#ifndef NODE_UPLOAD
+#define NODE_UPLOAD 1
+#endif
+
+#if NODE_UPLOAD
+#if __has_include("secrets.h")
+#include "secrets.h"
+#endif
+#ifndef WIFI_SSID
+#define WIFI_SSID "CHANGE_ME"
+#endif
+#ifndef WIFI_PASS
+#define WIFI_PASS "CHANGE_ME"
+#endif
+#ifndef CLOUD_URL
+#define CLOUD_URL "http://192.168.1.50:8000"
+#endif
+#ifndef API_TOKEN
+#define API_TOKEN ""
+#endif
+#define HTTP_TIMEOUT_MS 5000
+#endif
+
+// ใช้เมื่อ NODE_UPLOAD 0 หรือต่อ Wi-Fi ไม่สำเร็จ: ต้องตรงกับช่องของ gateway
 // ESP-NOW กับ Wi-Fi ใช้วิทยุตัวเดียวกัน จึงต้องอยู่ช่องเดียวกัน
 #define NODE_CHANNEL 11
 

@@ -4,6 +4,11 @@
  * อ่าน DHT22 (อุณหภูมิ/ความชื้น), MQ-135 (ก๊าซ), BH1750 (แสง)
  * แล้วส่งผ่าน ESP-NOW ไปยัง gateway พร้อม ack/retry และคิวสำรองในหน่วยความจำ
  *
+ * NODE_UPLOAD ใน config.h เลือกทางส่ง:
+ *   0 = ESP-NOW เท่านั้น (ไม่ต่อ Wi-Fi)
+ *   1 = ต่อ Wi-Fi แล้วใช้ ESP-NOW ผ่าน gateway (ช่องตรงกับ AP อัตโนมัติ)
+ *   2 = ต่อ Wi-Fi แล้ว POST แถวขึ้น cloud เอง ไม่ผ่าน gateway
+ *
  * มี 2 เวอร์ชัน เลือกด้วย FAN_ON_NODE ใน config.h
  *   FAN_ON_NODE 0 (เดิม)  node ไม่ยุ่งกับพัดลม — gateway เป็นคนตัดสินและขับรีเลย์ GPIO 47
  *   FAN_ON_NODE 1         node ตัดสินพัดลมเองจาก DHT22/MQ-135 และขับรีเลย์ KY-019 ที่ GPIO 25
@@ -22,6 +27,8 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <DHT.h>
@@ -30,6 +37,16 @@
 
 #include "config.h"
 #include "../common/wearwise_protocol.h"
+
+// ESP-NOW callback เปลี่ยนรูปแบบระหว่าง Arduino core 2.x กับ 3.x:
+//   2.x  onDataRecv(const uint8_t *mac, const uint8_t *data, int len)
+//   3.x  onDataRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len)
+// ใช้ typedef ตัวเดียวเพื่อไม่ให้ Arduino สร้าง prototype จาก #if ผิดฝั่ง
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
+typedef esp_now_recv_info_t wearwise_recv_info_t;
+#else
+typedef uint8_t wearwise_recv_info_t;  // 2.x: พารามิเตอร์แรกคือ MAC address
+#endif
 
 static DHT dht(DHT_PIN, DHT_TYPE);
 static BH1750 lightMeter(0x23);
@@ -53,13 +70,33 @@ static float lastGas = 0.0f;  // ส่งไปกับรายงานส�
 
 static const uint8_t BROADCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
+// ทางส่งที่ใช้จริง (ลดรูปเป็น 0 ได้ถ้ายังไม่ได้ใส่รหัส Wi-Fi)
+static uint8_t uploadMode = NODE_UPLOAD;
+
+#if NODE_UPLOAD
+static bool wifiHaveCreds() {
+  return strcmp(WIFI_SSID, "CHANGE_ME") != 0 && strlen(WIFI_SSID) > 0;
+}
+
+static bool wifiConnect(uint32_t timeoutMs) {
+  if (!wifiHaveCreds()) return false;
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  const uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < timeoutMs) {
+    delay(200);
+    Serial.print('.');
+  }
+  Serial.println();
+  return WiFi.status() == WL_CONNECTED;
+}
+#endif
+
 // ---------------------------------------------------------------- ESP-NOW
 
-#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
-static void onDataRecv(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
-#else
-static void onDataRecv(const uint8_t *mac, const uint8_t *data, int len) {
-#endif
+static void onDataRecv(const wearwise_recv_info_t *info, const uint8_t *data, int len) {
+  (void)info;
   if (len < (int)sizeof(AckPacket)) return;
   AckPacket ack;
   memcpy(&ack, data, sizeof(ack));
@@ -73,16 +110,22 @@ static void onDataRecv(const uint8_t *mac, const uint8_t *data, int len) {
 
 static bool espnowBegin() {
   WiFi.mode(WIFI_STA);
-  WiFi.disconnect();
-  // ตั้ง channel ให้ตรงกับ gateway ก่อนเริ่ม ESP-NOW
-  esp_wifi_set_channel(NODE_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  // โหมด 1: ต่อ AP อยู่แล้ว -> ใช้ช่องของ AP ให้ตรงกับ gateway อัตโนมัติ
+  // (ห้าม WiFi.disconnect() ตอนเชื่อมอยู่ เพราะจะตัดเน็ตและรีเซ็ตช่องวิทยุ)
+  uint8_t ch = NODE_CHANNEL;
+  if (WiFi.status() == WL_CONNECTED) {
+    ch = (uint8_t)WiFi.channel();
+  } else {
+    WiFi.disconnect();
+    esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+  }
 
   if (esp_now_init() != ESP_OK) return false;
   esp_now_register_recv_cb(onDataRecv);
 
   esp_now_peer_info_t peer = {};
   memcpy(peer.peer_addr, BROADCAST, 6);
-  peer.channel = NODE_CHANNEL;
+  peer.channel = ch;
   peer.encrypt = false;
   if (!esp_now_is_peer_exist(BROADCAST)) {
     if (esp_now_add_peer(&peer) != ESP_OK) return false;
@@ -259,6 +302,41 @@ static void fanReport(uint32_t seq) {
 
 // ---------------------------------------------------------------- การส่ง
 
+#if NODE_UPLOAD
+// โหมด 2: POST แถวเดียวขึ้น cloud โดยตรง (รูปแบบเดียวกับแถวที่ gateway ส่ง)
+// ไม่ส่ง ts ไปด้วย: cloud ประทับเวลาด้วยนาฬิกา server ซึ่งตรงกว่าเวลาของ node
+static bool sendHttpRow(const SensorPacket &p) {
+  if (WiFi.status() != WL_CONNECTED) return false;
+
+  StaticJsonDocument<320> d;
+  d["node_id"] = NODE_ID;
+  d["seq"] = p.seq;
+  d["temp"] = p.temp;
+  d["hum"] = p.hum;
+  d["gas"] = p.gas;
+  d["lux"] = p.lux;
+  d["note"] = p.retries ? "node -> cloud (WiFi, ส่งซ้ำ)" : "node -> cloud (WiFi)";
+#if FAN_ON_NODE
+  d["fan"] = fanOn ? 1 : 0;
+  d["estop"] = ackEstop ? 1 : 0;
+#endif
+
+  String body;
+  body.reserve(measureJson(d) + 1);
+  serializeJson(d, body);
+
+  HTTPClient http;
+  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setConnectTimeout(3000);
+  if (!http.begin(String(CLOUD_URL) + "/cloud/rows")) return false;
+  http.addHeader("Content-Type", "application/json");
+  if (strlen(API_TOKEN) > 0) http.addHeader("X-Auth-Token", API_TOKEN);
+  const int code = http.POST(body);
+  http.end();
+  return code >= 200 && code < 300;
+}
+#endif
+
 // ส่งหนึ่งแพ็กเก็ต รอ ack ของ seq นั้น ไม่เกิน ACK_TIMEOUT_MS ต่อครั้ง
 static bool sendWithAck(SensorPacket p) {
   for (uint8_t attempt = 0; attempt < TX_RETRY_MAX; attempt++) {
@@ -304,6 +382,22 @@ static void taskTx(void *) {
     SensorPacket p;
     if (xQueuePeek(txQueue, &p, portMAX_DELAY) != pdTRUE) continue;
 
+#if NODE_UPLOAD
+    if (uploadMode == 2) {
+      if (sendHttpRow(p)) {
+        xQueueReceive(txQueue, &p, 0);
+        Serial.printf("[%s#%lu] temp=%.1f hum=%.1f gas=%.0f lux=%.0f -> cloud (WiFi)\n",
+                      NODE_ID, (unsigned long)p.seq, p.temp, p.hum, p.gas, p.lux);
+      } else {
+        Serial.printf("[%s#%lu] ส่ง cloud ไม่ได้ (ค้าง %d) จะลองใหม่\n",
+                      NODE_ID, (unsigned long)p.seq, uxQueueMessagesWaiting(txQueue));
+        if (WiFi.status() != WL_CONNECTED) WiFi.reconnect();
+        vTaskDelay(pdMS_TO_TICKS(1000));
+      }
+      continue;
+    }
+#endif
+
     if (sendWithAck(p)) {
       xQueueReceive(txQueue, &p, 0);  // ได้ ack แล้วเอาออกจากคิว
 #if FAN_ON_NODE
@@ -328,6 +422,13 @@ static void taskStats(void *) {
                   (unsigned)ESP.getFreeHeap(),
                   (unsigned)uxQueueMessagesWaiting(txQueue),
                   ackEstop ? "YES" : "no");
+#if NODE_UPLOAD
+    if (uploadMode > 0) {
+      Serial.printf("[node] wifi=%s ch=%d rssi=%d dBm\n",
+                    WiFi.status() == WL_CONNECTED ? "ok" : "lost",
+                    WiFi.channel(), WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0);
+    }
+#endif
   }
 }
 
@@ -339,9 +440,15 @@ static void runOnceAndSleep() {
 #if FAN_ON_NODE
   fanDecision(p);
 #endif
-  bool ok = sendWithAck(p);
+  bool ok;
+#if NODE_UPLOAD
+  if (uploadMode == 2) ok = sendHttpRow(p);
+  else ok = sendWithAck(p);
+#else
+  ok = sendWithAck(p);
+#endif
 #if FAN_ON_NODE
-  fanReport(p.seq);  // ส่งสถานะพัดลมรอบเดียวนี้ให้ gateway ก่อนหลับ
+  if (uploadMode != 2) fanReport(p.seq);  // ส่งสถานะพัดลมรอบเดียวนี้ให้ gateway ก่อนหลับ
 #endif
   Serial.printf("[node] one-shot %s, %.1f ms -> deep sleep %ds\n",
                 ok ? "ACK" : "FAIL", lastRttMs, DEEP_SLEEP_S);
@@ -357,6 +464,9 @@ void setup() {
   delay(200);
   Serial.printf("\n[%s] WearWise sensor node (DHT22, MQ-135, BH1750) fan=%s\n", NODE_ID,
                 FAN_ON_NODE ? "node GPIO25 (MOS)" : "gateway (GPIO47)");
+  Serial.printf("[node] NODE_UPLOAD=%d (%s)\n", NODE_UPLOAD,
+                NODE_UPLOAD == 0 ? "ESP-NOW เท่านั้น" :
+                NODE_UPLOAD == 1 ? "WiFi + ESP-NOW ผ่าน gateway" : "WiFi -> cloud ตรง");
 
   pinMode(STATUS_LED, OUTPUT);
 #if FAN_ON_NODE
@@ -372,12 +482,34 @@ void setup() {
     Serial.println("[node] BH1750 ไม่ตอบสนอง ตรวจสาย I2C");
   }
 
-  if (!espnowBegin()) {
-    Serial.println("[node] เริ่ม ESP-NOW ไม่ได้ กำลังรีสตาร์ต");
-    delay(3000);
-    ESP.restart();
+  uploadMode = NODE_UPLOAD;
+#if NODE_UPLOAD
+  if (!wifiHaveCreds()) {
+    uploadMode = 0;
+    Serial.println("[net] ยังไม่มี Wi-Fi ใน secrets.h -> ใช้ ESP-NOW อย่างเดียว");
+  } else {
+    Serial.printf("[net] ต่อ Wi-Fi %s ...", WIFI_SSID);
+    if (wifiConnect(20000)) {
+      Serial.printf("[net] Wi-Fi OK %s ช่อง %d\n",
+                    WiFi.localIP().toString().c_str(), WiFi.channel());
+    } else if (uploadMode == 2) {
+      Serial.println("[net] ต่อ Wi-Fi ไม่ได้ (โหมด 2) จะลองใหม่ระหว่างทำงาน");
+    } else {
+      Serial.printf("[net] ต่อ Wi-Fi ไม่ได้ ใช้ NODE_CHANNEL %d แทน\n", NODE_CHANNEL);
+    }
   }
-  Serial.println("[node] ESP-NOW พร้อม (broadcast mode)");
+#endif
+
+  if (uploadMode != 2) {
+    if (!espnowBegin()) {
+      Serial.println("[node] เริ่ม ESP-NOW ไม่ได้ กำลังรีสตาร์ต");
+      delay(3000);
+      ESP.restart();
+    }
+    Serial.println("[node] ESP-NOW พร้อม (broadcast mode)");
+  } else {
+    Serial.println("[node] โหมด WiFi: ส่ง HTTP ตรงขึ้น cloud");
+  }
 
   if (DEEP_SLEEP_S > 0) {
     runOnceAndSleep();
@@ -386,7 +518,8 @@ void setup() {
 
   txQueue = xQueueCreate(TX_QUEUE_LEN, sizeof(SensorPacket));
   xTaskCreatePinnedToCore(taskSample, "sample", 4096, nullptr, 1, nullptr, 1);
-  xTaskCreatePinnedToCore(taskTx, "espnow_tx", 4096, nullptr, 2, nullptr, 0);
+  // 6144: โหมด 2 ใช้ HTTPClient + String จึงต้องการ stack มากกว่า ESP-NOW อย่างเดียว
+  xTaskCreatePinnedToCore(taskTx, "espnow_tx", 6144, nullptr, 2, nullptr, 0);
   xTaskCreatePinnedToCore(taskStats, "stats", 2560, nullptr, 1, nullptr, 1);
   Serial.println("[node] tasks started");
 }

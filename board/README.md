@@ -122,9 +122,16 @@ Library Manager: `DHT sensor library` (Adafruit) + `Adafruit Unified Sensor`,
 2. เปิด `sensor_node/sensor_node.ino` เลือกบอร์ด ESP32 Dev Module
 3. เปิด `gateway/gateway.ino` เลือกบอร์ด ESP32S3 Dev Module
    เปิด `PSRAM: OPI PSRAM` ถ้าใช้กล้อง
-4. อัปโหลด gateway ก่อน แล้วดู Serial: จะพิมพ์ช่อง Wi-Fi ที่ใช้
-5. ตั้ง `NODE_CHANNEL` ใน `sensor_node/config.h` ให้ตรงช่องนั้น
-   (ESP-NOW กับ Wi-Fi ใช้วิทยุเดียวกัน จึงต้องอยู่ช่องเดียวกัน) แล้วอัปโหลด node
+4. **Node**: คัดลอก `sensor_node/secrets.h.example` → `sensor_node/secrets.h`
+   ใส่ SSID/รหัส Wi-Fi เดียวกับ gateway (และ `CLOUD_URL` ด้วยถ้าใช้โหมด 2)
+5. ตั้ง `NODE_UPLOAD` ใน `sensor_node/config.h`:
+   - `1` (แนะนำ) node ต่อ Wi-Fi เองแล้วยังส่ง ESP-NOW ผ่าน gateway —
+     วิทยุจะอยู่ช่องเดียวกับ AP อัตโนมัติ ไม่ต้องตั้ง `NODE_CHANNEL`
+   - `2` node ส่ง HTTP ตรงขึ้น cloud ไม่ผ่าน gateway (ESP-NOW เสียก็ยังมีข้อมูล)
+   - `0` ไม่ต่อ Wi-Fi ใช้ ESP-NOW เท่านั้น ต้องตั้ง `NODE_CHANNEL` ให้ตรงช่อง
+     ที่ gateway พิมพ์ตอนบูต
+6. อัปโหลด gateway ก่อน แล้วอัปโหลด node — Serial ของ node ต้องขึ้น
+   `[net] Wi-Fi OK ... ช่อง X` (โหมด 1/2) หรือ `ESP-NOW พร้อม` (โหมด 0)
 
 ## คาลิเบรต MQ-135
 
@@ -187,9 +194,30 @@ Library Manager: `DHT sensor library` (Adafruit) + `Adafruit Unified Sensor`,
 `POST /api/pick` — `{"node_id":"CB302","label":"เสื้อยืดสีขาว"}` เมื่อมีคนเข้ามาใหม่
 cloud จึงนับจำนวนครั้งและกันนับซ้ำด้วย cooldown
 
+## ถ้า node ไม่ส่งข้อมูล (เช่น NA710 ไม่ขึ้นบน dashboard)
+
+เช็คตามลำดับนี้ เร็วที่สุดอยู่บนสุด:
+
+1. **ช่องวิทยุไม่ตรงกัน** — สาเหตุที่พบบ่อยที่สุด gateway ใช้ช่องของ Wi-Fi ที่ต่อ
+   (ดู log `[net] WiFi connected ... (channel 6)`) แต่ node ตั้ง `NODE_CHANNEL 11`
+   ตายตัว → ตั้ง `NODE_UPLOAD 1` แล้วใส่ `secrets.h` ให้ node ต่อ Wi-Fi เดียวกัน
+   (node จะใช้ช่อง AP เอง) หรือแก้ `NODE_CHANNEL` ให้ตรงเลขนั้น
+2. **ยังไม่ใส่ secrets.h ฝั่ง node** — เฟิร์มแวร์จะถอยไปโหมด 0 เองและพิมพ์
+   `[net] ยังไม่มี Wi-Fi ใน secrets.h`
+3. **ESP-NOW ยังไม่พร้อม** — gateway ต้องพิมพ์ `[espnow] ready`; node ต้องพิมพ์
+   `ESP-NOW พร้อม (broadcast mode)` ไม่งั้นดู `esp_now_init` ล้มเหลว/รีสตาร์ตวน
+4. **ไม่ต้องรอ gateway เลย** — ตั้ง `NODE_UPLOAD 2` ให้ node POST `/cloud/rows`
+   ตรง (แก้ `CLOUD_URL` ใน `secrets.h` ให้เป็น IP เครื่อง cloud) แล้วดู Serial
+   `-> cloud (WiFi)`; ตรวจว่า cloud รับด้วย `GET /api/state` หรือแท็บข้อมูลดิบ
+5. **NTP/เวลาไม่เกี่ยว** — โหมด 2 ไม่ส่ง `ts` ไป cloud จะประทับเวลาด้วยนาฬิกา server
+   จึงไม่ต้องกังวลว่านาฬิกา node จะเพี้ยน
+
 ## Log ที่ควรเห็น
 
 ```
+[node] NODE_UPLOAD=1 (WiFi + ESP-NOW ผ่าน gateway)
+[net] ต่อ Wi-Fi MyHome ...
+[net] Wi-Fi OK 192.168.1.61 ช่อง 6
 [node] ESP-NOW พร้อม (broadcast mode)
 [NA709#12] temp=27.4 hum=58.2 gas=310 lux=120 ack rtt=8.4 ms fan=off
 [net] WiFi connected 192.168.1.60 (channel 6) <- ตั้ง NODE_CHANNEL ของ node เป็น 6
