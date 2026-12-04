@@ -1,0 +1,173 @@
+คู่มือตั้งค่าการจัดเก็บข้อมูล WearWise
+=====================================
+
+เปิดชีต WearWise Sensor Log ที่ตั้งค่าเสร็จแล้ว
+https://docs.google.com/spreadsheets/d/1R5KZstfYxr0BZ5Fmw0QhiMRxUPm6_9KOTVTOJwE8GJ8/edit
+
+หน้าแรก Google Sheets สำหรับสร้างชีตใหม่
+https://sheets.google.com/
+
+เปิด Apps Script จากชีตของโปรเจกต์ผ่านเมนู ส่วนขยาย → Apps Script
+หรือเปิดรายการโปรเจกต์ Apps Script ในบัญชีของคุณ
+https://script.google.com/home
+
+ถ้าชีตและ Apps Script ของโปรเจกต์เชื่อมไว้แล้ว ให้เริ่มที่ขั้นที่ 5
+ถ้าย้ายเครื่องและใช้ชีตเดิม ให้ตั้ง cloud/.env ด้วย URL และโทเคนเดิมตามขั้นที่ 5
+ถ้าต้องการสร้างชีตและ deployment ใหม่ ให้ทำขั้นที่ 1–6
+
+ข้อมูลที่เก็บ
+-------------
+- raw เก็บเวลา (ts, iso), รหัสบอร์ด (node_id), เลขลำดับ (seq),
+  อุณหภูมิ (temp), ความชื้น (hum), ค่าก๊าซ (gas), แสง (lux),
+  ระยะเป็นเซนติเมตร (dist_cm), การตรวจพบคน (person), สถานะพัดลม (fan),
+  เซอร์โว (servo), สถานะหยุดฉุกเฉิน (estop), เวลาส่งต่อเป็นมิลลิวินาที
+  (hop_ms) และหมายเหตุ (note)
+- events เก็บเวลา (ts, iso), รหัสบอร์ด (node_id), ประเภทเหตุการณ์ (kind),
+  ข้อความ (text) และผลการแจ้งเตือน (notify)
+
+ส่วน A — ตั้ง Google Sheets ผ่าน Apps Script
+---------------------------------------------
+
+1. เตรียมชีตและคัดลอก Spreadsheet ID
+   - เปิดชีต WearWise ของคุณ หรือสร้างชีตใหม่ที่
+     https://sheets.google.com/
+   - Spreadsheet ID คือส่วนของ URL ที่อยู่ระหว่าง /d/ กับ /edit
+   - สคริปต์จะสร้างแท็บ raw และ events พร้อมหัวตารางเมื่อเรียกใช้งานครั้งแรก
+     หากมีแท็บทั้งสองอยู่แล้ว ให้ใช้ชื่อแท็บและหัวคอลัมน์ตาม schema เดิม
+
+2. เปิด Apps Script จากชีต
+   - ใน Google Sheets ไปที่ ส่วนขยาย (Extensions) → Apps Script
+   - สำหรับโปรเจกต์ใหม่ ให้เปิดไฟล์ cloud/apps_script.gs ใน repo แล้วคัดลอก
+     โค้ดไปแทนที่โค้ดตัวอย่างในตัวแก้ไข Apps Script จากนั้นกดบันทึก
+   - การสร้างสคริปต์ที่ผูกกับชีต
+     https://developers.google.com/apps-script/guides/bound
+
+3. ตั้งค่าของ Apps Script และเตรียมโทเคน
+   - จากรากโปรเจกต์ ถ้ายังไม่มี cloud/.env ให้สร้างจากตัวอย่าง
+     cp cloud/.env.example cloud/.env
+   - เปิดไฟล์ cloud/.env ถ้ามี GOOGLE_SCRIPT_TOKEN อยู่แล้ว ให้ใช้ค่าเดิม
+     ถ้าเป็น deployment ใหม่และยังไม่มีโทเคน ให้สุ่มด้วยคำสั่ง
+     openssl rand -hex 32
+     แล้วใส่ผลลัพธ์เป็นค่า GOOGLE_SCRIPT_TOKEN ใน cloud/.env
+   - ใน Apps Script ไปที่ไอคอนเฟือง การตั้งค่าโครงการ (Project Settings)
+     → พร็อพเพอร์ตี้ของสคริปต์ (Script properties)
+   - เพิ่ม SPREADSHEET_ID โดยใส่ ID ที่คัดลอกในขั้นที่ 1
+   - เพิ่ม WEARWISE_TOKEN โดยใส่เฉพาะค่าหลัง GOOGLE_SCRIPT_TOKEN=
+     จาก cloud/.env แล้วกดบันทึกพร็อพเพอร์ตี้
+   - เก็บโทเคนไว้ใน cloud/.env และ Script properties หลีกเลี่ยงการส่งในแชต
+     หรือ commit เข้า Git
+   - คู่มือ Script properties
+     https://developers.google.com/apps-script/guides/properties
+
+4. Deploy เว็บแอปและให้สิทธิ์
+   - ที่มุมขวาบนของ Apps Script กด การทำให้ใช้งานได้ (Deploy)
+     → การทำให้ใช้งานได้รายการใหม่ (New deployment)
+   - กดไอคอนเฟืองเลือกประเภท เว็บแอป (Web app)
+   - ตั้ง ดำเนินการในฐานะ (Execute as) เป็น ฉัน (Me)
+   - ตั้ง ผู้ที่มีสิทธิ์เข้าถึง (Who has access) เป็น ทุกคน (Anyone)
+     เพื่อให้ cloud service เรียก URL ได้โดยไม่ต้องล็อกอิน Google
+     ชีตยังใช้การแชร์เดิม และสคริปต์จะตรวจโทเคนก่อนอ่านหรือเขียน
+   - กด Deploy ถ้า Google ขอสิทธิ์ ให้กด Authorize access และเลือก
+     บัญชีเจ้าของชีต ตรวจชื่อโปรเจกต์และสิทธิ์ Google Sheets ก่อนกด Allow
+   - ถ้าเจอ “Google hasn’t verified this app” ให้ตรวจว่ามาจากโครงการ
+     Apps Script ที่คุณเพิ่งกด Deploy และอีเมลผู้พัฒนาตรงกับบัญชีเจ้าของ
+     หากยอมรับสิทธิ์ที่ขอ ให้ใช้ Advanced → Go to [ชื่อโครงการ] (unsafe)
+     แล้วตรวจสิทธิ์ก่อนอนุญาต หากบัญชีหรือโครงการไม่ตรงให้กลับออกมา
+   - เมื่อสำเร็จ ให้คัดลอก URL ของเว็บแอปที่ลงท้ายด้วย /exec
+   - คู่มือ Deploy เว็บแอป
+     https://developers.google.com/apps-script/guides/web
+   - คำเตือนเกี่ยวกับแอปที่ยังไม่ได้รับการยืนยัน
+     https://developers.google.com/apps-script/api/troubleshoot-authentication-authorization
+
+5. ตั้ง cloud/.env และรันโปรเจกต์
+   - ใช้ค่าด้านล่าง โดยแทนข้อความในวงเล็บเหลี่ยมด้วยค่าของคุณ
+
+     CLOUD_BACKEND=auto
+     GOOGLE_SCRIPT_URL=[URL เว็บแอปที่ลงท้ายด้วย /exec]
+     GOOGLE_SCRIPT_TOKEN=[ค่าเดียวกับ WEARWISE_TOKEN]
+
+   - ถ้าตั้งค่าไว้แล้ว ให้ตรวจว่า URL และโทเคนเป็นของโปรเจกต์เดียวกัน
+     URL หน้า Google Sheet และ URL หน้าแก้ไข Apps Script ใช้เปิดในเบราว์เซอร์
+     ส่วน cloud service ใช้ URL /exec
+   - ถ้าใช้ Docker ให้รันจากรากโปรเจกต์ คำสั่งนี้ใช้ได้ทั้งตอนเปิดครั้งแรก
+     และตอนอัปเดตค่าจาก cloud/.env
+
+     docker compose up -d --build
+
+     คู่มือ Docker Compose
+     https://docs.docker.com/reference/cli/docker/compose/up/
+
+   - ถ้ารัน cloud แยกด้วย Python ให้หยุด instance เดิมก่อน แล้วรัน
+
+     cd cloud
+     python3 -m pip install -r requirements.txt
+     python3 -m uvicorn app:app --host 0.0.0.0 --port 8000
+
+6. ตรวจว่าข้อมูลถึงชีต
+   - เปิด http://127.0.0.1:8000/health ค่า cloud ควรเป็น script
+     หน้านี้ยืนยันโหมดที่เลือก
+   - เปิด http://127.0.0.1:8080/ เมื่อ dashboard ทำงาน หรือเปิด
+     http://127.0.0.1:8000/api/state เพื่อตรวจข้อมูลและสถานะ cloud
+   - ให้ gateway ส่งข้อมูลตามปกติ แล้วตรวจแถวใหม่ในแท็บ raw
+     เมื่อมีเหตุการณ์ ให้ตรวจแท็บ events ด้วย การเห็นแถวใหม่ในชีต
+     เป็นการยืนยันว่าข้อมูลถูกส่งถึง Google แล้ว
+   - ถ้าขึ้น unauthorized ให้ตรวจว่า WEARWISE_TOKEN ถูกบันทึกใน
+     Script properties และค่าตรงกับ GOOGLE_SCRIPT_TOKEN ใน cloud/.env
+     ถ้าเพิ่งแก้ cloud/.env ให้เปิดหรือรีสตาร์ต cloud ใหม่
+   - เมื่อแก้โค้ดใน Apps Script ให้ไปที่ Deploy → Manage deployments
+     → Edit → New version แล้ว Deploy หากแก้ deployment เดิม URL /exec
+     เดิมจะยังใช้ได้
+
+ส่วน B — โหมดอื่นที่รองรับ
+--------------------------
+เมื่อ CLOUD_BACKEND=auto ระบบเลือก Apps Script ก่อนถ้ามี GOOGLE_SCRIPT_URL
+จากนั้นเลือก service account เมื่อมี Sheet ID และ JSON ที่ใช้ได้
+ถ้าเว้นค่าของ Google ไว้ ระบบใช้ SQLite ในเครื่อง
+
+Google Sheets ผ่าน service account
+1. เปิด Google Sheets API ใน Google Cloud Project
+   https://console.cloud.google.com/apis/library/sheets.googleapis.com
+2. สร้าง service account แล้วสร้างคีย์ JSON ตามคู่มือ Google
+   https://docs.cloud.google.com/iam/docs/service-accounts-create
+   https://docs.cloud.google.com/iam/docs/keys-create-delete
+3. เก็บ JSON เป็น cloud/service-account.json และแชร์ Google Sheet
+   ให้อีเมล client_email ของ service account ด้วยสิทธิ์ Editor
+   https://support.google.com/drive/answer/2494822
+4. ตั้ง cloud/.env แล้วเปิดหรือรีสตาร์ต cloud
+   สำหรับ Docker ให้เมานต์ไฟล์ JSON แบบอ่านอย่างเดียวตาม cloud/README.md
+   และตั้ง GOOGLE_SERVICE_ACCOUNT_FILE ให้ตรงกับพาธใน container
+
+   CLOUD_BACKEND=sheets
+   GOOGLE_SHEET_ID=[Spreadsheet ID]
+   GOOGLE_SERVICE_ACCOUNT_FILE=service-account.json
+
+5. เปิด http://127.0.0.1:8000/health ค่า cloud ควรเป็น sheets
+   แล้วตรวจว่าแถวจาก gateway ปรากฏในชีต
+
+SQLite ในเครื่อง
+1. เว้นค่าของ Google ไว้กับ CLOUD_BACKEND=auto หรือตั้ง CLOUD_BACKEND=local
+2. เปิดหรือรีสตาร์ต cloud แล้วตรวจ http://127.0.0.1:8000/health
+   ค่า cloud ควรเป็น local
+3. ข้อมูลเก็บใน cloud/cloud.db ถ้ารันด้วย Docker Compose จะอยู่ใน
+   volume ที่เมานต์เป็น /data/cloud.db
+
+สำเนา SQLite และการอัปเดต dashboard
+------------------------------------
+ทั้งสองโหมด Google Sheets เขียนข้อมูลรับเข้าไปยัง SQLite ก่อนแล้วค่อยส่งชีต
+การอ่านชีตทำในเธรดเบื้องหลัง Dashboard อ่านจากแคชล่าสุดรวมกับสำเนา SQLite
+จึงเห็นข้อมูลใหม่ได้ระหว่างรอ Google ค่า CLOUD_READ_TTL_S เริ่มที่ 8 วินาที
+หลังอ่านรอบก่อนเสร็จ ข้อมูลที่เขียนสำเนาไว้ยังอยู่หลังรีสตาร์ต ส่วนคิวที่ยังส่ง
+ไม่เสร็จเก็บในหน่วยความจำและจะหายเมื่อรีสตาร์ต
+
+============================================================
+
+สรุปสั้น ๆ
+----------
+เรากำลังส่งค่าจากบอร์ดและเหตุการณ์ของ WearWise ไปเก็บใน Google Sheets
+เพื่อเปิดดูย้อนหลัง โดยเก็บสำเนาลง SQLite ให้ dashboard อ่านได้ทันที
+
+วิธีทำ
+1. เปิด Google Sheet แล้วนำ cloud/apps_script.gs ไปวางใน Apps Script
+2. ตั้ง Spreadsheet ID และโทเคน แล้ว Deploy เป็น Web app
+3. ใส่ URL /exec และโทเคนใน cloud/.env รีสตาร์ต cloud แล้วลองส่งข้อมูล
+   ตรวจว่าแถวใหม่ปรากฏในแท็บ raw หรือ events

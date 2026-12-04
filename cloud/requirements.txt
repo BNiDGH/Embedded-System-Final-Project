@@ -2,6 +2,6 @@ fastapi>=0.110
 uvicorn>=0.29
 requests>=2.31
 
-# ใช้เฉพาะเมื่อเลือก GOOGLE_BACKEND=sheets (service account)
+# ใช้กับ Google Sheets โหมด service account
 gspread>=6.0
 google-auth>=2.29
