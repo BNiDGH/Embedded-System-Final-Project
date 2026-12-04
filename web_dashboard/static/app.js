@@ -148,32 +148,46 @@ function aiText(s) {
 function renderFlow(s) {
   const box = $('flow'); box.replaceChildren();
   const newer = s.rows && s.rows[0];
-  const fresh = newer && (s.now - Number(newer.ts)) < 5;
+  const ageOf = row => (row && row.ts ? Math.max(0, s.now - Number(row.ts)) : null);
   const nodeRow = (s.nodes || []).filter(n => n.role === 'sensor' && n.last)
     .sort((a, b) => Number(b.last.ts) - Number(a.last.ts))[0];
   const gwRow = s.gateway && s.gateway.last;
   const cloud = s.cloud || {};
 
+  /* เฟิร์มแวร์ส่งเมื่อค่าเปลี่ยน + heartbeat (node 60 s, gateway 30 s)
+   * จึงนับว่า "สด" เมื่ออายุไม่เกิน ~1.2 รอบของชั้นนั้น ไม่ใช่ 5 วินาทีแบบเดิม */
+  const nodeAge = ageOf(nodeRow && nodeRow.last);
+  const gwAge = ageOf(gwRow);
+  const cloudAge = ageOf(newer);
+  const nodeFresh = nodeAge !== null && nodeAge < 70;
+  const gwFresh = gwAge !== null && gwAge < 40;
+  const cloudFresh = cloudAge !== null && cloudAge < 100;
+
   const stages = [
     ['Sensor node', nodeRow ? nodeRow.id : 'NA709',
       nodeRow ? `DHT22 ${show(nodeRow.last.temp, 1, ' °C')} · ${show(nodeRow.last.hum, 0, ' %')} · MQ-135 ${show(nodeRow.last.gas, 0)} · BH1750 ${show(nodeRow.last.lux, 0, ' lx')}`
               : 'ยังไม่ได้รับข้อมูลจาก node',
-      nodeRow ? `แพ็กเก็ต #${nodeRow.last.seq} · RTT ${show(nodeRow.last.hop_ms, 1, ' ms')}` : ''],
+      nodeRow ? `แพ็กเก็ต #${nodeRow.last.seq} · RTT ${show(nodeRow.last.hop_ms, 1, ' ms')}` +
+        (nodeAge === null ? '' : ` · ${nodeAge.toFixed(0)} s ที่แล้ว`) : '',
+      nodeFresh],
     ['Gateway', gwRow ? (Number(gwRow.fan) ? 'พัดลมเปิด' : 'พัดลมปิด') : 'ไม่พร้อม',
       gwRow ? `${gwRow.note || '—'} · servo ${show(gwRow.servo, 0, '°')}` : 'ยังไม่มีการตัดสินใจ',
-      gwRow ? `HC-SR04 ${show(gwRow.dist_cm, 0, ' cm')} · ${Number(gwRow.person) ? 'มีคนหน้าตู้' : 'ไม่มีคน'}` : ''],
+      gwRow ? `HC-SR04 ${show(gwRow.dist_cm, 0, ' cm')} · ${Number(gwRow.person) ? 'มีคนหน้าตู้' : 'ไม่มีคน'}` +
+        (gwAge === null ? '' : ` · ${gwAge.toFixed(0)} s ที่แล้ว`) : '',
+      gwFresh],
     ['Cloud', cloud.backend || '—',
       `${cloud.rows || 0} แถว${cloud.detail ? ' · ' + cloud.detail : ''}`,
-      newer ? `แถวล่าสุด #${newer.seq} ${fmtTime(newer.ts)}` : 'ยังไม่มีแถว'],
+      newer ? `แถวล่าสุด #${newer.seq} ${fmtTime(newer.ts)}` : 'ยังไม่มีแถว',
+      cloudFresh],
     ['Dashboard', 'อ่านทุก 2 วินาที',
       newer ? `ข้อมูลอายุ ${(s.now - Number(newer.ts)).toFixed(1)} วินาที` : 'รอข้อมูล',
-      `เซนเซอร์ครบ ${s.sensor_types || 0} ชนิด`],
+      `เซนเซอร์ครบ ${s.sensor_types || 0} ชนิด`, true],
   ];
 
   const flow = h('div', { class: 'flow' });
   stages.forEach((n, i) => {
     if (i) flow.append(h('div', { class: 'link' }));
-    flow.append(h('div', { class: 'node' + (fresh && i < 3 ? ' fresh' : '') },
+    flow.append(h('div', { class: 'node' + (n[4] ? ' fresh' : '')},
       h('div', { class: 'stage' }, n[0]),
       h('div', { class: 'main' }, n[1]),
       h('div', { class: 'detail' }, n[2]),
@@ -202,7 +216,8 @@ function renderNodes(s) {
       h('td', { class: 'num' }, pkt)));
   });
   $('nodeHint').textContent =
-    `รวม ${s.sensor_types || 0} ชนิด: node 3 ชนิด, gateway 2 ชนิด — ครบเกณฑ์ M1`;
+    `รวม ${s.sensor_types || 0} ชนิด: node 3 ชนิด, gateway 2 ชนิด — ครบเกณฑ์ M1` +
+    ' · ส่งแถวเมื่อค่าเปลี่ยน หรืออย่างน้อยทุก 60 s (node) / 30 s (gateway)';
 }
 
 function row(label, value, note, warn) {
@@ -240,6 +255,9 @@ function renderGateway(s) {
       bar),
     row('หยุดฉุกเฉิน', Number(r.estop) ? 'ทำงานอยู่' : 'ปกติ',
       Number(r.estop) ? 'พัดลมถูกตัด กล้องกลับมุมปลอดภัย' : '', Number(r.estop) === 1),
+    // แถว gateway มาทุก 30 s (หรือเมื่อคน/พัดลม/servo/ระยะเปลี่ยน) — แสดงอายุให้เห็น
+    row('อัปเดตล่าสุด', `${Math.max(0, s.now - Number(r.ts)).toFixed(0)} วินาทีที่แล้ว`,
+      'heartbeat 30 s หรือเมื่อสถานะเปลี่ยน', false),
     row('ผล AI ล่าสุด', aiEvent ? aiEvent.text : 'ยังไม่มี',
       aiEvent ? fmtTime(aiEvent.ts) : 'AI ทำงานเมื่อมีคนหน้าตู้', false));
   $('aiLine').textContent = aiText(s);
@@ -325,9 +343,10 @@ function renderCloud(s) {
   const newest = rows[0];
   const age = newest ? Math.max(0, s.now - Number(newest.ts)) : null;
 
+    // heartbeat ใหม่: gateway ทุก 30 s, node ทุก 60 s → สดถ้าไม่เกิน 40 s
   const live = $('cloudLive');
   live.className = 'live' +
-    (cloud.error || age === null ? ' off' : age < 6 ? ' on' : ' stale');
+    (cloud.error || age === null ? ' off' : age < 40 ? ' on' : age < 100 ? ' stale' : ' off');
   $('cloudLiveText').textContent = cloud.error
     ? 'cloud รายงานปัญหา: ' + cloud.error
     : `cloud (${cloud.backend || '—'}) ตอบปกติ` +
@@ -410,10 +429,10 @@ function renderRaw(s) {
 
   const live = $('rawLive');
   live.className = 'live' +
-    (age === null ? ' off' : age < 6 ? ' on' : age < 30 ? ' stale' : ' off');
+    (age === null ? ' off' : age < 40 ? ' on' : age < 100 ? ' stale' : ' off');
   $('rawLiveText').textContent = age === null
     ? 'ยังไม่มีข้อมูลไหลเข้า cloud'
-    : (age < 6 ? 'กำลังรับข้อมูล · ' : 'ข้อมูลหยุดไหล · ') +
+    : (age < 40 ? 'กำลังรับข้อมูล (ส่งเมื่อค่าเปลี่ยน) · ' : 'ข้อมูลหยุดไหล · ') +
       `แถวล่าสุด ${fmtTime(newest.ts)} (${age.toFixed(1)} วินาทีที่แล้ว)`;
 
   $('rawStats').replaceChildren(
@@ -436,7 +455,8 @@ function renderRaw(s) {
   } else {
     rows.forEach((r, i) => {
       const isGw = r.node_id === 'CB302';
-      // แถว gateway ก็มีค่าเซนเซอร์ได้ (เติมจาก node ล่าสุด) — แสดงเมื่อมีจริง
+      // แถว gateway เก็บเฉพาะค่าที่ gateway วัดเอง (ระยะ/คน/พัดลม/servo)
+      // ค่า temp/hum/gas/lux มาจากแถวของ node — ช่องเซนเซอร์ของ gateway จึงเป็น '—'
       const hasSensors = r.temp !== undefined && r.temp !== null && r.temp !== '';
       body.append(h('tr', { class: i === 0 ? 'fresh' : '' },
         h('td', { class: 'num' }, fmtTime(r.ts)),

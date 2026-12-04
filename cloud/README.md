@@ -59,7 +59,7 @@ services:
 
 | method | path | ใช้โดย | หมายเหตุ |
 |---|---|---|---|
-| POST | `/cloud/rows` | gateway | ทีละแถวหรือ `{"rows":[...]}` |
+| POST | `/cloud/rows` | gateway | ทีละแถวหรือ `{"rows":[...]}`; รับ key ย่อจากเฟิร์มแวร์ (`t`=temp, `h`=hum, `n`=node_id, ...) แล้วแปลงเป็นชื่อเต็มให้ |
 | POST | `/cloud/events` | gateway | ส่ง Discord ถ้า `kind` อยู่ใน `NOTIFY_KINDS` |
 | POST | `/api/pick` | gateway | นับครั้งหยิบ — gateway ส่ง 1 ครั้งต่อชุดจับภาพ 20 s; cloud กันซ้ำอีกชั้นด้วย `PICK_COOLDOWN_S` |
 | GET | `/api/state` | dashboard | ข้อมูลรวม + รายชื่อบอร์ด + ยอดเสื้อผ้า |

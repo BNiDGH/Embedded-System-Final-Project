@@ -303,22 +303,45 @@ static void fanReport(uint32_t seq) {
 // ---------------------------------------------------------------- การส่ง
 
 #if NODE_UPLOAD
+// ---------- deadband (โหมด 2): ไม่ส่งแถวซ้ำตอนค่าไม่ขยับ ----------
+static bool lastRowValid = false;
+static uint32_t lastRowMs = 0;
+static float lastRowTemp = 0, lastRowHum = 0, lastRowGas = 0, lastRowLux = 0;
+
+static bool rowWorthUploading(const SensorPacket &p) {
+  if (!lastRowValid) return true;
+  if (fabsf(p.temp - lastRowTemp) >= DEADBAND_TEMP) return true;
+  if (fabsf(p.hum - lastRowHum) >= DEADBAND_HUM) return true;
+  if (fabsf(p.gas - lastRowGas) >= DEADBAND_GAS) return true;
+  if (fabsf(p.lux - lastRowLux) >= DEADBAND_LUX) return true;
+  return (millis() - lastRowMs) >= NODE_ROW_MS;
+}
+
+static void rememberRow(const SensorPacket &p) {
+  lastRowValid = true;
+  lastRowMs = millis();
+  lastRowTemp = p.temp;
+  lastRowHum = p.hum;
+  lastRowGas = p.gas;
+  lastRowLux = p.lux;
+}
+
 // โหมด 2: POST แถวเดียวขึ้น cloud โดยตรง (รูปแบบเดียวกับแถวที่ gateway ส่ง)
 // ไม่ส่ง ts ไปด้วย: cloud ประทับเวลาด้วยนาฬิกา server ซึ่งตรงกว่าเวลาของ node
+// key ย่อ (n/q/t/h/g/l) — cloud/app.py แปลงกลับเป็นชื่อเต็มให้เอง
 static bool sendHttpRow(const SensorPacket &p) {
   if (WiFi.status() != WL_CONNECTED) return false;
 
-  StaticJsonDocument<320> d;
-  d["node_id"] = NODE_ID;
-  d["seq"] = p.seq;
-  d["temp"] = p.temp;
-  d["hum"] = p.hum;
-  d["gas"] = p.gas;
-  d["lux"] = p.lux;
-  d["note"] = p.retries ? "node -> cloud (WiFi, ส่งซ้ำ)" : "node -> cloud (WiFi)";
+  StaticJsonDocument<256> d;
+  d["n"] = NODE_ID;
+  d["q"] = p.seq;
+  d["t"] = roundf(p.temp * 10) / 10.0f;
+  d["h"] = roundf(p.hum * 10) / 10.0f;
+  d["g"] = roundf(p.gas);
+  d["l"] = roundf(p.lux);
 #if FAN_ON_NODE
-  d["fan"] = fanOn ? 1 : 0;
-  d["estop"] = ackEstop ? 1 : 0;
+  d["f"] = fanOn ? 1 : 0;
+  d["e"] = ackEstop ? 1 : 0;
 #endif
 
   String body;
@@ -384,8 +407,14 @@ static void taskTx(void *) {
 
 #if NODE_UPLOAD
     if (uploadMode == 2) {
+      if (!rowWorthUploading(p)) {
+        // ค่าไม่เปลี่ยนพอ: ทิ้งแพ็กเก็ตนี้ ไม่ต้องยิง HTTP (heartbeat อยู่ใน rowWorthUploading)
+        xQueueReceive(txQueue, &p, 0);
+        continue;
+      }
       if (sendHttpRow(p)) {
         xQueueReceive(txQueue, &p, 0);
+        rememberRow(p);
         Serial.printf("[%s#%lu] temp=%.1f hum=%.1f gas=%.0f lux=%.0f -> cloud (WiFi)\n",
                       NODE_ID, (unsigned long)p.seq, p.temp, p.hum, p.gas, p.lux);
       } else {

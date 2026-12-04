@@ -1,6 +1,7 @@
 """WearWise cloud service
 
   POST /cloud/rows     รับข้อมูลดิบจาก gateway (ทีละแถวหรือ {"rows":[...]})
+                       key แบบย่อจากเฟิร์มแวร์ (t/h/g/l/...) ถูกแปลงเป็นชื่อเต็มที่นี่
   POST /cloud/events   รับเหตุการณ์ แล้วส่งแจ้งเตือน Discord
   POST /api/pick       นับ "หยิบเสื้อ 1 ครั้ง" จากผล AI (มี cooldown)
   GET  /api/state      ข้อมูลรวมสำหรับ dashboard
@@ -50,6 +51,21 @@ def init_db():
 init_db()
 
 
+# เฟิร์มแวร์ส่ง key ย่อเพื่อลดขนาดแถว (ดู board/gateway/gateway.ino)
+# t=temp h=hum g=gas l=lux n=node_id q=seq m=hop_ms d=dist_cm
+# p=person f=fan v=servo e=estop
+ROW_KEY_ALIASES = {
+    "n": "node_id", "q": "seq", "t": "temp", "h": "hum", "g": "gas",
+    "l": "lux", "d": "dist_cm", "p": "person", "f": "fan",
+    "v": "servo", "e": "estop", "m": "hop_ms",
+}
+
+
+def expand_row(row: dict) -> dict:
+    """แปลง key ย่อกลับเป็นชื่อที่ store/dashboard ใช้ (key เดิมผ่านไปได้เลย)"""
+    return {ROW_KEY_ALIASES.get(k, k): v for k, v in row.items()}
+
+
 def check_token(token: Optional[str]):
     """ถ้าตั้ง INGEST_TOKEN ไว้ gateway ต้องแนบ header X-Auth-Token มาให้ตรง"""
     if config.INGEST_TOKEN and token != config.INGEST_TOKEN:
@@ -75,7 +91,8 @@ def ingest_rows(payload: dict, x_auth_token: Optional[str] = Header(default=None
     check_token(x_auth_token)
     rows = payload.get("rows") if isinstance(payload.get("rows"), list) else [payload]
     for r in rows:
-        store.append_row(r)
+        if isinstance(r, dict):
+            store.append_row(expand_row(r))
     return {"ok": True, "stored": len(rows), "total": store.raw.count()}
 
 

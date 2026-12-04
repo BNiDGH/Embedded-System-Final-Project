@@ -70,7 +70,9 @@
     <section class="page" id="page-system" hidden>
       <section aria-labelledby="flowTitle">
         <h3 id="flowTitle">เส้นทางข้อมูล</h3>
-        <p class="hint">ช่องสีเขียวคือข้อมูลรอบล่าสุดที่ไหลผ่านครบทั้ง 4 ชั้น</p>
+        <p class="hint">ช่องสีเขียว = ข้อมูลยังสด (node ไม่เกิน 70 s, gateway ไม่เกิน 40 s,
+          cloud ไม่เกิน 100 s) — เร็ว ๆ นี้เฟิร์มแวร์ส่งเมื่อค่าเปลี่ยน
+          หรือ heartbeat ทุก 30–60 วินาที จึงไม่ได้ไหลทุกวินาทีแบบเดิม</p>
         <div id="flow"></div>
       </section>
 
@@ -116,6 +118,8 @@
       <section aria-labelledby="cloudChartTitle">
         <h3 id="cloudChartTitle">แถวที่ cloud รับเข้า ต่อนาที</h3>
         <p class="hint" id="cloudChartHint">30 นาทีล่าสุด</p>
+        <p class="hint">นับเฉพาะแถวที่รับเข้าจริง: gateway ส่งเมื่อค่าเปลี่ยนหรือทุก 30–60 s
+          (สภาวะนิ่งจึงเห็นราว 2–3 แถว/นาที ไม่ใช่ทุกวินาที)</p>
         <div class="chart" id="cloudChart"></div>
         <div class="chart-foot" id="cloudChartFoot"></div>
       </section>

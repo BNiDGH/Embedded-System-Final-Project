@@ -1,10 +1,11 @@
 /*
- * board/check_gateway/check_gateway.ino
+ * for_test_board/check_gateway/check_gateway.ino
  * สเก็ตช์ "ตรวจการต่อสาย" ของ gateway CB302 (ESP32-S3) — ไม่ใช่เฟิร์มแวร์ทำงานจริง
  *
  * ใช้เมื่อประกอบกล่องเสร็จแล้ว อยากรู้ว่าต่อครบ/ถูกขาหรือยัง
+ *   cd for_test_board                                    (คำสั่ง .ini หาไฟล์จากโฟลเดอร์ปัจจุบัน)
  *   pio run -c pio-check-gateway.ini -t upload
- *   pio device monitor -b 115200                         (รันใน board/; ไม่มี option -c)
+ *   pio device monitor -b 115200                         (ไม่มี option -c)
  * หรือเปิดด้วย Arduino IDE (ESP32S3 Dev Module + ไลบรารี ArduinoJson/esp32-camera)
  *
  * ตรวจอัตโนมัติ : กล้อง OV7670 (PID + ขอเฟรมได้จริง), HC-SR04, LittleFS/spool,
@@ -12,7 +13,7 @@
  * ต้องดูด้วยตา  : LED สถานะ
  *
  * ชุดทดลองนี้ gateway เหลือแค่กล้อง + HC-SR04: ชุดขับพัดลม (MOS) ย้ายไปบอร์ด node
- * (GPIO 25) และ servo ยังไม่ติดตั้ง สเก็ตช์นี้จึงไม่ทดสอบพัดลม/servo — ดู PINMAP_TRIAL.md
+ * (GPIO 25) และ servo ยังไม่ติดตั้ง สเก็ตช์นี้จึงไม่ทดสอบพัดลม/servo — ดู ../board/README.md
  *
  * หมายเหตุ: ใช้ LittleFS.begin(false) = ไม่ฟอร์แมต ข้อมูล spool เดิมจึงไม่หาย
  */
@@ -24,8 +25,8 @@
 #include <LittleFS.h>
 #include "esp_camera.h"
 
-#include "../gateway/config.h"
-#include "../common/wearwise_protocol.h"
+#include "../../board/gateway/config.h"
+#include "../../board/common/wearwise_protocol.h"
 
 // LEDC ที่ใช้จ่าย XCLK เอง — ใช้ channel 2 ไม่ให้ชน timer ที่ esp32-camera ใช้
 #define CAM_XCLK_LEDC_CHANNEL 2

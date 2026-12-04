@@ -37,7 +37,9 @@ GATEWAY_URL = env("GATEWAY_URL", "http://192.168.1.60:80")
 INGEST_TOKEN = env("INGEST_TOKEN", "")
 
 # dashboard ถือว่าอุปกรณ์ออนไลน์ถ้าข้อมูลใหม่กว่านี้
-ONLINE_WINDOW_S = int(env("ONLINE_WINDOW_S", "15"))
+# 90 s: ต้องมากกว่า heartbeat ของเฟิร์มแวร์ (gateway 30 s, node 60 s) ไม่งั้นบอร์ด
+# จะขึ้น "ขาดการติดต่อ" สลับไปมาระหว่างแถว แม้ยังทำงานปกติ
+ONLINE_WINDOW_S = int(env("ONLINE_WINDOW_S", "90"))
 
 # กันนับ "หยิบ 1 ครั้ง" ซ้ำตอนมีคนยืนหน้าตู้หลายวินาที
 PICK_COOLDOWN_S = float(env("PICK_COOLDOWN_S", "5"))
