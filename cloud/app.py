@@ -11,6 +11,7 @@
 รัน:  uvicorn app:app --host 0.0.0.0 --port 8000
 """
 import sqlite3
+import sys
 import time
 from contextlib import closing
 from typing import Optional
@@ -22,6 +23,12 @@ from pydantic import BaseModel
 import config
 import notify
 from store import LOCAL_DB, SHEET_HISTORY_LIMIT, Store
+
+try:  # คอนโซล/log ของ Windows เป็น cp874 พิมพ์ '·' หรือภาษาไทยไม่ได้
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 
 app = FastAPI(title="WearWise cloud")
 store = Store()

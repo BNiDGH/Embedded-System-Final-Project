@@ -230,6 +230,9 @@ function renderGateway(s) {
   const box = $('gateway'); box.replaceChildren();
   const r = s.gateway && s.gateway.last;
   const aiEvent = (s.events || []).find(e => e.kind === 'ai');
+  // สถานะ AI มาจาก state ไม่ได้มาจากแถว gateway — ต้องอัปเดตก่อน return
+  // ไม่งั้นเปิดแต่ cloud/AI/dashboard (ยังไม่ต่อบอร์ด) แล้วข้อความค้างที่ "กำลังตรวจสอบ…"
+  $('aiLine').textContent = aiText(s);
   if (!r) {
     box.append(h('div', { class: 'empty' }, 'ยังไม่มีข้อมูลจาก gateway — เปิดบอร์ดแล้วหรือยัง?'));
     $('estopBtn').disabled = true;
@@ -260,7 +263,6 @@ function renderGateway(s) {
       'heartbeat 30 s หรือเมื่อสถานะเปลี่ยน', false),
     row('ผล AI ล่าสุด', aiEvent ? aiEvent.text : 'ยังไม่มี',
       aiEvent ? fmtTime(aiEvent.ts) : 'AI ทำงานเมื่อมีคนหน้าตู้', false));
-  $('aiLine').textContent = aiText(s);
 }
 
 function renderEvents(s) {

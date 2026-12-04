@@ -1,7 +1,8 @@
 """ชั้นเก็บข้อมูลดิบของ WearWise
 
 รองรับ 3 โหมด เลือกอัตโนมัติตามค่าใน .env
-  1. Google Sheets ผ่าน Apps Script Web App (GOOGLE_SCRIPT_URL)
+  1. Google Sheets ผ่าน Apps Script Web App (GOOGLE_SCRIPT_URL;
+     GOOGLE_SHEET_ID = สเปรดชีตปลายทาง ส่งไปกับทุกคำขอ)
   2. Google Sheets ผ่าน service account (GOOGLE_SHEET_ID + ไฟล์ JSON)
   3. SQLite ในเครื่อง (cloud.db) เมื่อยังไม่ตั้งค่าใด ๆ
 
@@ -117,13 +118,29 @@ class _ScriptError(Exception):
 
 
 class _ScriptTable:
-    def __init__(self, url, name, token):
-        self.url, self.name, self.token = url, name, token
+    """เรียก Apps Script Web App (apps_script.gs)
 
-    def _request(self, method, **kwargs):
+    ส่ง spreadsheet id + token ไปใน body ทุกครั้ง สคริปต์จึงไม่ต้องตั้ง
+    SPREADSHEET_ID ใน Script properties ก็ได้ และอ่านผ่าน POST ได้เสมอ
+    (เดิมอ่านด้วย GET เมื่อไม่มี token ซึ่งสคริปต์ตอบ error)
+    """
+
+    def __init__(self, url, name, token, spreadsheet=""):
+        self.url, self.name, self.token = url, name, token
+        self.spreadsheet = spreadsheet
+
+    def _body(self, **extra):
+        body = dict(extra)
+        if self.token:
+            body["token"] = self.token
+        if self.spreadsheet:
+            body["spreadsheet"] = self.spreadsheet
+        return body
+
+    def _request(self, **kwargs):
         import requests
 
-        response = requests.request(method, self.url, timeout=HTTP_TIMEOUT_S, **kwargs)
+        response = requests.request("POST", self.url, timeout=HTTP_TIMEOUT_S, **kwargs)
         response.raise_for_status()
         try:
             payload = response.json()
@@ -136,19 +153,13 @@ class _ScriptTable:
         return payload
 
     def append(self, row):
-        body = {"table": self.name, "row": row}
-        if self.token:
-            body["token"] = self.token
-        payload = self._request("POST", json=body)
+        payload = self._request(json=self._body(table=self.name, row=row))
         if not isinstance(payload, dict):
             raise _ScriptError("สคริปต์ตอบกลับการเขียนผิดรูปแบบ")
 
     def fetch(self):
-        params = {"table": self.name, "limit": SHEET_HISTORY_LIMIT}
-        if self.token:
-            payload = self._request("POST", json=dict(params, action="read", token=self.token))
-        else:
-            payload = self._request("GET", params=params)
+        payload = self._request(json=self._body(
+            table=self.name, action="read", limit=SHEET_HISTORY_LIMIT))
         rows = payload.get("rows") if isinstance(payload, dict) else payload
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise _ScriptError("สคริปต์ตอบกลับรายการแถวผิดรูปแบบ")
@@ -315,9 +326,14 @@ class Store:
 
         if choice in ("auto", "script") and script_url:
             token = config.env("GOOGLE_SCRIPT_TOKEN")
-            self.raw = _MirroredTable(_ScriptTable(script_url, "raw", token), "raw", RAW_COLS)
-            self.events = _MirroredTable(_ScriptTable(script_url, "events", token), "events", EVENT_COLS)
-            self.kind, self.detail = "script", "Google Sheets ผ่าน Apps Script"
+            # GOOGLE_SHEET_ID ในโหมด script = ชี้ไปยังสเปรดชีตปลายทาง
+            sheet_id = config.env("GOOGLE_SHEET_ID", "")
+            self.raw = _MirroredTable(_ScriptTable(script_url, "raw", token, sheet_id),
+                                      "raw", RAW_COLS)
+            self.events = _MirroredTable(_ScriptTable(script_url, "events", token, sheet_id),
+                                         "events", EVENT_COLS)
+            self.kind = "script"
+            self.detail = "Google Sheets ผ่าน Apps Script" + (" · %s" % sheet_id if sheet_id else "")
             return
         if choice == "script":
             raise RuntimeError("CLOUD_BACKEND=script แต่ยังไม่ได้ตั้ง GOOGLE_SCRIPT_URL")
