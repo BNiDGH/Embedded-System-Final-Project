@@ -9,10 +9,12 @@
 dashboard จึงไม่ต้องรอ Apps Script (ซึ่งใช้เวลา 2-5 วินาทีต่อครั้ง)
 """
 import json
+import math
 import queue
 import sqlite3
 import threading
 import time
+from collections import Counter
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +31,7 @@ BASE = Path(__file__).parent
 LOCAL_DB = Path(config.env("WEARWISE_DB", str(BASE / "cloud.db")))
 READ_TTL_S = float(config.env("CLOUD_READ_TTL_S", "8"))
 HTTP_TIMEOUT_S = float(config.env("CLOUD_TIMEOUT_S", "20"))
+SHEET_HISTORY_LIMIT = 4000  # /api/rows-per-minute ใช้สูงสุดเท่านี้
 
 
 def _num(v):
@@ -52,6 +55,8 @@ def _stamp(row, cols):
     try:
         row["ts"] = float(ts) if ts not in ("", None) else time.time()
     except (TypeError, ValueError):
+        row["ts"] = time.time()
+    if not math.isfinite(row["ts"]):
         row["ts"] = time.time()
     if not row.get("iso"):
         row["iso"] = datetime.fromtimestamp(row["ts"]).isoformat(timespec="seconds")
@@ -86,6 +91,22 @@ class _LocalTable:
         with closing(sqlite3.connect(LOCAL_DB, timeout=10)) as con:
             return con.execute("SELECT COUNT(*) FROM %s" % self.name).fetchone()[0]
 
+    def count_and_unmatched(self, seen, key_for):
+        if not seen:
+            total = self.count()
+            return total, total
+        with closing(sqlite3.connect(LOCAL_DB, timeout=10)) as con:
+            con.row_factory = sqlite3.Row
+            total = unmatched = 0
+            for row in con.execute("SELECT * FROM %s" % self.name):
+                total += 1
+                key = key_for(row)
+                if seen[key]:
+                    seen[key] -= 1
+                else:
+                    unmatched += 1
+        return total, unmatched
+
     def clear(self):
         with closing(sqlite3.connect(LOCAL_DB, timeout=10)) as con, con:
             con.execute("DELETE FROM %s" % self.name)
@@ -96,21 +117,101 @@ class _ScriptError(Exception):
 
 
 class _ScriptTable:
-    """แท็บ Google Sheets ผ่าน Apps Script Web App
+    def __init__(self, url, name, token):
+        self.url, self.name, self.token = url, name, token
 
-    HTTP handler ไม่รอเน็ต: เขียนสำเนาลง SQLite ก่อนแล้วตอบกลับทันที
-    การเขียนชีตทำในเธรดเบื้องหลังทีละแถว (Apps Script ช้าและมี quota)
-    """
+    def _request(self, method, **kwargs):
+        import requests
 
-    def __init__(self, url, name, cols):
-        self.url, self.name, self.cols = url, name, cols
+        response = requests.request(method, self.url, timeout=HTTP_TIMEOUT_S, **kwargs)
+        response.raise_for_status()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise _ScriptError(
+                "สคริปต์ตอบกลับไม่ใช่ JSON — ตรวจว่า Deploy เป็น Web app และ Who has access = Anyone"
+            ) from exc
+        if isinstance(payload, dict) and not payload.get("ok"):
+            raise _ScriptError("สคริปต์ตอบ ok=false: %s" % payload.get("error"))
+        return payload
+
+    def append(self, row):
+        body = {"table": self.name, "row": row}
+        if self.token:
+            body["token"] = self.token
+        payload = self._request("POST", json=body)
+        if not isinstance(payload, dict):
+            raise _ScriptError("สคริปต์ตอบกลับการเขียนผิดรูปแบบ")
+
+    def fetch(self):
+        params = {"table": self.name, "limit": SHEET_HISTORY_LIMIT}
+        if self.token:
+            payload = self._request("POST", json=dict(params, action="read", token=self.token))
+        else:
+            payload = self._request("GET", params=params)
+        rows = payload.get("rows") if isinstance(payload, dict) else payload
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise _ScriptError("สคริปต์ตอบกลับรายการแถวผิดรูปแบบ")
+        return rows
+
+
+class _SheetTable:
+    """แต่ละเธรดใช้ client ของตัวเอง โดยสร้างแท็บและหัวตารางเมื่อจำเป็น"""
+
+    def __init__(self, open_sheet, name, cols):
+        self.open_sheet, self.name, self.cols = open_sheet, name, cols
+        self._clients = threading.local()
+        self._setup_lock = threading.Lock()
+
+    def _worksheet(self):
+        import gspread
+
+        ws = getattr(self._clients, "worksheet", None)
+        if ws is None:
+            sh = self.open_sheet()
+            with self._setup_lock:
+                try:
+                    ws = sh.worksheet(self.name)
+                except gspread.WorksheetNotFound:
+                    ws = sh.add_worksheet(title=self.name, rows=2000, cols=max(len(self.cols), 12))
+                if ws.row_values(1)[:len(self.cols)] != self.cols:
+                    ws.update(values=[self.cols], range_name="A1")
+            self._clients.worksheet = ws
+        return ws
+
+    def append(self, row):
+        self._worksheet().append_row([row.get(c, "") for c in self.cols],
+                                     value_input_option="RAW")
+
+    def fetch(self):
+        values = self._worksheet().get_all_values(value_render_option="UNFORMATTED_VALUE")
+        if not values:
+            return []
+        return [dict(zip(values[0], row)) for row in values[1:] if any(cell != "" for cell in row)]
+
+
+def _timestamp(row):
+    ts = _num(row["ts"])
+    return ts if isinstance(ts, (int, float)) and math.isfinite(ts) else 0
+
+
+class _MirroredTable:
+    """เก็บแถวรับเข้าใน SQLite และแยกงานอ่านกับเขียนชีตออกจาก HTTP handler"""
+
+    def __init__(self, remote, name, cols):
+        self.remote = remote
+        self.cols = cols
         self.mirror = _LocalTable("mirror_" + name, cols)
-        self.detail = "Apps Script web app"
-        self.failures = 0
+        self._key_cols = ("node_id", "seq") if name == "raw" else ("node_id", "kind", "text", "notify")
         self.sent = 0
+        self.failures = 0
         self.pending = 0
         self.last_error = ""
+        self.read_error = ""
         self._cache = []
+        self._cached_count = 0
+        self._counted_local = 0
+        self._generation = 0
         self._lock = threading.Lock()
         self._queue = queue.Queue()
         threading.Thread(target=self._worker, daemon=True).start()
@@ -118,135 +219,104 @@ class _ScriptTable:
 
     def append(self, row):
         self.mirror.append(row)
-        self._queue.put(row)
-        self.pending = self._queue.qsize()
+        with self._lock:
+            self.pending += 1
+            self._queue.put(row)
 
     def _worker(self):
         while True:
             row = self._queue.get()
-            last = None
-            for _ in range(3):
+            error = ""
+            for attempt in range(3):
                 try:
-                    self._post(row)
-                    self.sent += 1
-                    self.last_error = ""
+                    self.remote.append(row)
+                    error = ""
                     break
-                except _ScriptError as e:
+                except _ScriptError as exc:
+                    error = str(exc)
+                    break
+                except Exception as exc:
+                    error = type(exc).__name__
+                    if attempt < 2:
+                        time.sleep(1.5)
+            with self._lock:
+                self.pending -= 1
+                if error:
                     self.failures += 1
-                    self.last_error = str(e)
-                    break
-                except Exception as e:
-                    last = e
-                    time.sleep(1.5)
-            else:
-                self.failures += 1
-                self.last_error = str(last)
-            if self.last_error and self.failures % 10 == 1:
-                print("[cloud] ส่งขึ้น Apps Script ไม่สำเร็จ (%d ครั้ง): %s" % (
-                    self.failures, self.last_error))
-            self.pending = self._queue.qsize()
-
-    def _post(self, row):
-        import requests
-        r = requests.post(self.url, json={"table": self.name, "row": row},
-                          timeout=HTTP_TIMEOUT_S)
-        r.raise_for_status()
-        try:
-            payload = r.json()
-        except ValueError:
-            raise _ScriptError(
-                "สคริปต์ตอบกลับไม่ใช่ JSON — ตรวจว่า Deploy เป็น Web app และ Who has access = Anyone")
-        if not isinstance(payload, dict) or not payload.get("ok"):
-            raise _ScriptError("สคริปต์ตอบ ok=false: %s" % (
-                payload.get("error") if isinstance(payload, dict) else payload))
-
-    def rows(self, limit=50):
-        """อ่านจากแคชของชีต (รีเฟรชเบื้องหลัง) รวมกับสำเนาที่อาจยังไม่ขึ้นชีต"""
-        with self._lock:
-            sheet = list(self._cache)
-        local = self.mirror.rows(max(limit, 200))
-        if not sheet:
-            return local[-limit:]
-        seen = {(str(r.get("node_id")), str(r.get("seq")), str(r.get("ts"))) for r in sheet}
-        merged = sheet + [r for r in local
-                          if (str(r.get("node_id")), str(r.get("seq")), str(r.get("ts"))) not in seen]
-        merged.sort(key=lambda r: float(r.get("ts") or 0))
-        return merged[-limit:]
+                    self.last_error = error
+                else:
+                    self.sent += 1
 
     def _refresh(self):
         while True:
-            fetched = self._fetch(200)
-            if fetched:
+            with self._lock:
+                generation = self._generation
+            try:
+                fetched = [{c: _num(row.get(c)) for c in self.cols} for row in self.remote.fetch()]
+                fetched.sort(key=_timestamp)
+                seen = Counter(self._key(row) for row in fetched)
+                local_count, unmatched = self.mirror.count_and_unmatched(seen, self._key)
+            except Exception as exc:
                 with self._lock:
-                    self._cache = fetched
+                    self.read_error = str(exc) if isinstance(exc, _ScriptError) else type(exc).__name__
+            else:
+                with self._lock:
+                    if generation == self._generation:
+                        self._cache = fetched
+                        self._cached_count = len(fetched) + unmatched
+                        self._counted_local = local_count
+                        self.read_error = ""
             time.sleep(READ_TTL_S)
 
-    def _fetch(self, limit):
-        try:
-            import requests
-            r = requests.get(self.url, params={"table": self.name, "limit": max(limit, 200)},
-                             timeout=HTTP_TIMEOUT_S)
-            r.raise_for_status()
-            payload = r.json()
-            rows = payload.get("rows") if isinstance(payload, dict) else payload
-            if not isinstance(rows, list):
-                return None
-            return [{c: _num(row.get(c, "")) for c in self.cols} for row in rows]
-        except Exception:
-            return None  # อ่านจากชีตไม่ได้ ใช้สำเนาในเครื่องแทน
-
-    def count(self):
-        return len(self.rows(limit=1000))
-
-    def clear(self):
-        self.mirror.clear()
-
-
-class _SheetTable:
-    """แท็บจริงใน Google Sheets ผ่าน service account"""
-
-    def __init__(self, sh, name, cols):
-        import gspread
-        self.cols = cols
-        self.detail = sh.id
-        try:
-            self.ws = sh.worksheet(name)
-        except gspread.WorksheetNotFound:
-            self.ws = sh.add_worksheet(title=name, rows=2000, cols=max(len(cols), 12))
-        if self.ws.row_values(1)[:len(cols)] != cols:
-            self.ws.update(values=[cols], range_name="A1")
-        self._cache = (0.0, [])
-
-    def append(self, row):
-        self.ws.append_row([row.get(c, "") for c in self.cols], value_input_option="USER_ENTERED")
-        self._cache = (0.0, [])
+    def _key(self, row):
+        # Google Sheets can round sub-millisecond precision in Unix timestamps.
+        return (round(_timestamp(row), 3), *(_num(row[c]) for c in self._key_cols))
 
     def rows(self, limit=50):
-        t, data = self._cache
-        if time.time() - t > READ_TTL_S:
-            values = self.ws.get_all_values()
-            header = values[0] if values else self.cols
-            data = [dict(zip(header, r)) for r in values[1:] if any(r)]
-            self._cache = (time.time(), data)
-        return [{k: _num(v) for k, v in r.items()} for r in data[-limit:]]
+        if limit <= 0:
+            return []
+        with self._lock:
+            sheet = self._cache[-limit:]
+        local = self.mirror.rows(limit)
+        # Match one local copy per sheet row so repeated events keep their multiplicity.
+        seen = Counter(self._key(row) for row in sheet)
+        merged = sheet.copy()
+        for row in local:
+            key = self._key(row)
+            if seen[key]:
+                seen[key] -= 1
+            else:
+                merged.append(row)
+        merged.sort(key=_timestamp)
+        return merged[-limit:]
 
     def count(self):
-        return len(self.rows(limit=10 ** 6))
+        with self._lock:
+            # Rows added since the refresh are already in SQLite.
+            return self._cached_count + self.mirror.count() - self._counted_local
 
     def clear(self):
-        if self.ws.row_count > 1:
-            self.ws.delete_rows(2, self.ws.row_count)
+        with self._lock:
+            self.mirror.clear()
+            self._generation += 1
+            self._cached_count = len(self._cache)
+            self._counted_local = 0
 
 
 class Store:
     def __init__(self):
+        # Let HTTP handlers write while the background reader reconciles the mirror.
+        with closing(sqlite3.connect(LOCAL_DB, timeout=10)) as con:
+            con.execute("PRAGMA journal_mode=WAL")
+
         self.kind, self.detail, self.error = "local", str(LOCAL_DB), ""
         choice = config.env("CLOUD_BACKEND", "auto").lower()
         script_url = config.env("GOOGLE_SCRIPT_URL") or config.env("GOOGLE_SHEETS_WEBAPP_URL")
 
         if choice in ("auto", "script") and script_url:
-            self.raw = _ScriptTable(script_url, "raw", RAW_COLS)
-            self.events = _ScriptTable(script_url, "events", EVENT_COLS)
+            token = config.env("GOOGLE_SCRIPT_TOKEN")
+            self.raw = _MirroredTable(_ScriptTable(script_url, "raw", token), "raw", RAW_COLS)
+            self.events = _MirroredTable(_ScriptTable(script_url, "events", token), "events", EVENT_COLS)
             self.kind, self.detail = "script", "Google Sheets ผ่าน Apps Script"
             return
         if choice == "script":
@@ -289,11 +359,19 @@ class Store:
                 raise FileNotFoundError(str(path))
             info = json.loads(path.read_text(encoding="utf-8"))
 
-        creds = Credentials.from_service_account_info(
-            info, scopes=["https://www.googleapis.com/auth/spreadsheets"])
-        sh = gspread.authorize(creds).open_by_key(sheet_id)
-        self.raw = _SheetTable(sh, config.env("GOOGLE_SHEET_TAB", "raw"), RAW_COLS)
-        self.events = _SheetTable(sh, config.env("GOOGLE_SHEET_EVENTS_TAB", "events"), EVENT_COLS)
+        scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+        Credentials.from_service_account_info(info, scopes=scopes)
+
+        def open_sheet():
+            creds = Credentials.from_service_account_info(info, scopes=scopes)
+            client = gspread.authorize(creds)
+            client.set_timeout(HTTP_TIMEOUT_S)
+            return client.open_by_key(sheet_id)
+
+        raw_tab = config.env("GOOGLE_SHEET_TAB", "raw")
+        events_tab = config.env("GOOGLE_SHEET_EVENTS_TAB", "events")
+        self.raw = _MirroredTable(_SheetTable(open_sheet, raw_tab, RAW_COLS), "raw", RAW_COLS)
+        self.events = _MirroredTable(_SheetTable(open_sheet, events_tab, EVENT_COLS), "events", EVENT_COLS)
         self.detail = sheet_id
 
     def append_row(self, row):
@@ -306,14 +384,16 @@ class Store:
         backend = {"script": "Google Sheets (Apps Script)",
                    "sheets": "Google Sheets (service account)"}.get(
                        self.kind, "SQLite (สำรองในเครื่อง)")
-        error = self.error
-        if self.kind == "script" and getattr(self.raw, "failures", 0):
-            note = "ส่งขึ้น Apps Script ไม่สำเร็จ %d ครั้ง" % self.raw.failures
-            if getattr(self.raw, "last_error", ""):
-                note += ": " + self.raw.last_error
-            note += " (กำลังแสดงข้อมูลจากสำเนาในเครื่อง)"
-            error = (error + " · " if error else "") + note
-        return {"backend": backend, "detail": self.detail, "error": error,
+        errors = [self.error] if self.error else []
+        if self.kind != "local":
+            for name, table in (("raw", self.raw), ("events", self.events)):
+                read_error, write_error = table.read_error, table.last_error
+                if read_error:
+                    errors.append("อ่าน Google Sheets (%s) ไม่สำเร็จ: %s" % (name, read_error))
+                if write_error:
+                    errors.append("เขียน Google Sheets (%s) ไม่สำเร็จ %d ครั้ง: %s" %
+                                  (name, table.failures, write_error))
+        return {"backend": backend, "detail": self.detail, "error": " · ".join(errors),
                 "rows": self.raw.count(),
                 "pending": getattr(self.raw, "pending", 0),
                 "sent": getattr(self.raw, "sent", 0)}

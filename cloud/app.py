@@ -9,11 +9,9 @@
 
 รัน:  uvicorn app:app --host 0.0.0.0 --port 8000
 """
-import os
 import sqlite3
 import time
 from contextlib import closing
-from pathlib import Path
 from typing import Optional
 
 import requests
@@ -22,17 +20,14 @@ from pydantic import BaseModel
 
 import config
 import notify
-from store import Store
-
-BASE = Path(__file__).parent
-DB_PATH = os.environ.get("WEARWISE_DB", str(BASE / "cloud.db"))
+from store import LOCAL_DB, SHEET_HISTORY_LIMIT, Store
 
 app = FastAPI(title="WearWise cloud")
 store = Store()
 
 
 def db():
-    con = sqlite3.connect(DB_PATH, timeout=10)
+    con = sqlite3.connect(LOCAL_DB, timeout=10)
     con.row_factory = sqlite3.Row
     return con
 
@@ -193,7 +188,7 @@ def rows_per_minute(minutes: int = 30):
     start = now_min - minutes + 1
 
     counts = {}
-    for r in store.raw.rows(limit=4000):
+    for r in store.raw.rows(limit=SHEET_HISTORY_LIMIT):
         try:
             ts = float(r.get("ts") or 0)
         except (TypeError, ValueError):

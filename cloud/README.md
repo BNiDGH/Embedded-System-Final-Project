@@ -15,14 +15,22 @@ uvicorn app:app --host 0.0.0.0 --port 8000
 
 ## ตั้ง Google Sheets (ไม่บังคับ)
 
-ถ้าไม่ตั้งอะไรเลย ข้อมูลจะลง `cloud.db` (SQLite) ซึ่งใช้เดโมได้ทันที
+เมื่อ `CLOUD_BACKEND=auto` ระบบอ่าน `cloud/.env` ตามลำดับนี้
+
+1. มี `GOOGLE_SCRIPT_URL` → ใช้ Apps Script Web App
+2. มี `GOOGLE_SHEET_ID` และไฟล์ JSON ของ service account → ใช้ Google Sheets API
+3. เว้นค่าของ Google ไว้ → ใช้ `cloud.db` (SQLite) ในเครื่อง
+
+รีสตาร์ต cloud หลังแก้ `.env` แล้วตรวจโหมดที่ `GET /health`
+โดยค่า `cloud` จะเป็น `script`, `sheets` หรือ `local`
 
 **ทางที่ง่าย: Apps Script**
 
 1. เปิดสเปรดชีตใหม่ → Extensions → Apps Script → วาง `apps_script.gs`
-2. Deploy → New deployment → Web app, Execute as: Me, Who has access: Anyone
-3. คัดลอก URL `/exec` ใส่ `.env` เป็น `GOOGLE_SCRIPT_URL`
-4. แก้โค้ดสคริปต์แล้วต้อง deploy เวอร์ชันใหม่ทุกครั้ง
+2. ใน Project Settings → Script properties ใส่ `SPREADSHEET_ID` จาก URL ของชีต และ `WEARWISE_TOKEN` เป็นค่าที่สุ่มด้วย `openssl rand -hex 32`
+3. Deploy → New deployment → Web app, Execute as: Me, Who has access: Anyone
+4. ใส่ URL `/exec` เป็น `GOOGLE_SCRIPT_URL` และโทเคนเดียวกันเป็น `GOOGLE_SCRIPT_TOKEN` ใน `.env`
+5. แก้โค้ดสคริปต์แล้วต้อง deploy เวอร์ชันใหม่ทุกครั้ง
 
 **ทางเลือก: service account**
 
@@ -30,9 +38,22 @@ uvicorn app:app --host 0.0.0.0 --port 8000
 2. เก็บเป็น `service-account.json` (gitignore) แล้วแชร์ชีตให้อีเมล service account เป็น Editor
 3. ใส่ `GOOGLE_SHEET_ID` และ `GOOGLE_SERVICE_ACCOUNT_FILE`
 
-Apps Script ใช้เวลา 2–5 วินาทีต่อการเขียนหนึ่งแถว service นี้จึงตอบ gateway ทันที
-แล้วเขียนชีตในเธรดเบื้องหลัง พร้อมสำเนา SQLite ให้ dashboard อ่านได้ตลอด
-ถ้าคิวค้าง dashboard จะขึ้น "รอเขียนลงชีตอีก N แถว"
+ถ้ารันด้วย Docker ให้เมานต์ไฟล์ JSON แบบอ่านอย่างเดียว เช่นเพิ่มค่าต่อไปนี้ในไฟล์
+`compose.override.yaml` ที่รากโปรเจกต์ แล้วตั้ง `GOOGLE_SERVICE_ACCOUNT_FILE=/run/secrets/service-account.json`
+ใน `cloud/.env`
+
+```yaml
+services:
+  cloud:
+    volumes:
+      - ./cloud/service-account.json:/run/secrets/service-account.json:ro
+```
+
+ทั้งสองโหมด Google Sheets บันทึกข้อมูลดิบและเหตุการณ์ลง SQLite ก่อนส่งขึ้นชีต
+เธรดเบื้องหลังจะเขียนชีตตามคิวและอ่านชีตซ้ำทุก `CLOUD_READ_TTL_S` วินาที
+(ค่าเริ่มต้น 8 วินาทีหลังจบการอ่านรอบก่อน) Dashboard อ่านจากแคชล่าสุดรวมกับสำเนา SQLite
+จึงแสดงข้อมูลใหม่ได้ทันทีระหว่างที่รอ Google และยังแสดงสำเนาในเครื่องได้เมื่อ Google ติดต่อไม่ได้
+คิวส่งอยู่ในหน่วยความจำ เมื่อรีสตาร์ตสำเนา SQLite ยังอยู่ ส่วนงานในคิวจะหมดไป
 
 ## API
 
