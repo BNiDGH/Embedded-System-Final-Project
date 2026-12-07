@@ -287,7 +287,8 @@ class _MirroredTable:
         if limit <= 0:
             return []
         with self._lock:
-            sheet = self._cache[-limit:]
+            # ชีตอ่านไม่ได้ = ใช้สำเนาในเครื่อง (cloud.db) ล้วน ไม่ผสมแคชเก่า
+            sheet = [] if self.read_error else self._cache[-limit:]
         local = self.mirror.rows(limit)
         # Match one local copy per sheet row so repeated events keep their multiplicity.
         seen = Counter(self._key(row) for row in sheet)
@@ -303,6 +304,9 @@ class _MirroredTable:
 
     def count(self):
         with self._lock:
+            if self.read_error:
+                # ชีตล่ม: นับจากสำเนาในเครื่องเท่านั้น (ยอดไม่หายและไม่ซ้ำ)
+                return self.mirror.count()
             # Rows added since the refresh are already in SQLite.
             return self._cached_count + self.mirror.count() - self._counted_local
 
@@ -405,7 +409,8 @@ class Store:
             for name, table in (("raw", self.raw), ("events", self.events)):
                 read_error, write_error = table.read_error, table.last_error
                 if read_error:
-                    errors.append("อ่าน Google Sheets (%s) ไม่สำเร็จ: %s" % (name, read_error))
+                    errors.append("อ่าน Google Sheets (%s) ไม่สำเร็จ: %s — ใช้สำเนาในเครื่อง (cloud.db) แทน" %
+                                  (name, read_error))
                 if write_error:
                     errors.append("เขียน Google Sheets (%s) ไม่สำเร็จ %d ครั้ง: %s" %
                                   (name, table.failures, write_error))
