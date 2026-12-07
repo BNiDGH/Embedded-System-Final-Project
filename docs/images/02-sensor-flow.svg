@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 780" width="1560" height="780" font-family="'Segoe UI','IBM Plex Sans Thai',sans-serif">
+  <defs>
+    <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#33475b"/>
+    </marker>
+  </defs>
+  <rect width="1560" height="780" fill="#ffffff"/>
+  <text x="40" y="48" font-size="26" font-weight="700" fill="#1f3b30">เส้นทางข้อมูลเซนเซอร์: node → gateway → cloud → dashboard</text>
+  <text x="40" y="76" font-size="15" fill="#5b6f66">ตัวเลขทุกตัวเป็นค่าตั้งจริงใน <tspan font-family="monospace">board/*/config.h</tspan> — เส้นทางนี้ทำงานอัตโนมัติ ไม่ต้องมีคนสั่ง</text>
+
+  <!-- row 1 -->
+  <rect x="40" y="120" width="270" height="180" rx="14" fill="#e9f5ec" stroke="#8cb99a"/>
+  <circle cx="70" cy="150" r="15" fill="#2f7a4d"/><text x="70" y="156" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">1</text>
+  <text x="96" y="156" font-size="16" font-weight="700" fill="#1f5c39">node อ่านเซนเซอร์</text>
+  <text x="58" y="188" font-size="12.5" fill="#23483a">DHT22 · MQ-135 · BH1750</text>
+  <text x="58" y="212" font-size="12.5" fill="#23483a">ทุก SAMPLE_INTERVAL_MS = 5 s</text>
+  <text x="58" y="236" font-size="12.5" fill="#23483a">อ่านพลาด → ใช้ค่าเดิม (ไม่ส่ง NaN)</text>
+  <text x="58" y="260" font-size="12.5" fill="#23483a">MQ-135 อุ่นเครื่อง 180 s ก่อนอ่านจริง</text>
+  <text x="58" y="284" font-size="12.5" fill="#23483a">ได้ seq, temp, hum, gas, lux</text>
+
+  <line x1="312" y1="210" x2="336" y2="210" stroke="#33475b" stroke-width="2" marker-end="url(#a2)"/>
+
+  <rect x="338" y="120" width="270" height="180" rx="14" fill="#e9f0fb" stroke="#8fa9cf"/>
+  <circle cx="368" cy="150" r="15" fill="#2b5996"/><text x="368" y="156" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+  <text x="394" y="156" font-size="16" font-weight="700" fill="#1c3f78">ESP-NOW + ack</text>
+  <text x="356" y="188" font-size="12.5" fill="#22354f">ส่ง SensorPacket แบบ broadcast</text>
+  <text x="356" y="212" font-size="12.5" fill="#22354f">gateway ตอบ AckPacket ทันที</text>
+  <text x="356" y="236" font-size="12.5" fill="#22354f">node รอ ack 150 ms · ส่งซ้ำสูงสุด 5 ครั้ง</text>
+  <text x="356" y="260" font-size="12.5" fill="#22354f">ไม่ได้ ack → เก็บหัวคิว ลองรอบหน้า</text>
+  <text x="356" y="284" font-size="12.5" fill="#22354f">RTT ถูกส่งไปกับแพ็กเก็ตถัดไป</text>
+
+  <line x1="610" y1="210" x2="634" y2="210" stroke="#33475b" stroke-width="2" marker-end="url(#a2)"/>
+
+  <rect x="636" y="120" width="270" height="180" rx="14" fill="#e9f0fb" stroke="#8fa9cf"/>
+  <circle cx="666" cy="150" r="15" fill="#2b5996"/><text x="666" y="156" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">3</text>
+  <text x="692" y="156" font-size="16" font-weight="700" fill="#1c3f78">กรองด้วย deadband</text>
+  <text x="654" y="188" font-size="12.5" fill="#22354f">temp 0.3 °C · hum 1 %RH</text>
+  <text x="654" y="212" font-size="12.5" fill="#22354f">gas 10 ppm · lux 10 lx</text>
+  <text x="654" y="236" font-size="12.5" fill="#22354f">dist 5 cm (แถว gateway)</text>
+  <text x="654" y="260" font-size="12.5" fill="#22354f">ไม่ถึงเกณฑ์ → ทิ้ง ไม่เขียน flash</text>
+  <text x="654" y="284" font-size="12.5" fill="#22354f">อย่างช้า: node 60 s / gateway 30 s</text>
+
+  <line x1="908" y1="210" x2="932" y2="210" stroke="#33475b" stroke-width="2" marker-end="url(#a2)"/>
+
+  <rect x="934" y="120" width="270" height="180" rx="14" fill="#e9f0fb" stroke="#8fa9cf"/>
+  <circle cx="964" cy="150" r="15" fill="#2b5996"/><text x="964" y="156" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">4</text>
+  <text x="990" y="156" font-size="16" font-weight="700" fill="#1c3f78">รวมเป็นชุด</text>
+  <text x="952" y="188" font-size="12.5" fill="#22354f">ดองแถวใน RAM ก่อนเขียนไฟล์</text>
+  <text x="952" y="212" font-size="12.5" fill="#22354f">ROW_BATCH_MAX = 16 แถว</text>
+  <text x="952" y="236" font-size="12.5" fill="#22354f">ROW_BATCH_BYTES = 2500 B</text>
+  <text x="952" y="260" font-size="12.5" fill="#22354f">ROW_BATCH_MAX_MS = 4 s</text>
+  <text x="952" y="284" font-size="12.5" fill="#22354f">ห้ามข้ามนาที: ขึ้นนาทีใหม่ = เทชุดเดิม</text>
+
+  <line x1="1206" y1="210" x2="1230" y2="210" stroke="#33475b" stroke-width="2" marker-end="url(#a2)"/>
+
+  <rect x="1232" y="120" width="270" height="180" rx="14" fill="#e9f0fb" stroke="#8fa9cf"/>
+  <circle cx="1262" cy="150" r="15" fill="#2b5996"/><text x="1262" y="156" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">5</text>
+  <text x="1288" y="156" font-size="16" font-weight="700" fill="#1c3f78">spool ลง flash</text>
+  <text x="1250" y="188" font-size="12.5" fill="#22354f">LittleFS /spool · SPOOL_MAX_JOBS 1600</text>
+  <text x="1250" y="212" font-size="12.5" fill="#22354f">ชื่อไฟล์เรียงตามลำดับ → ไม่เขียนทับ</text>
+  <text x="1250" y="236" font-size="12.5" fill="#22354f">เขียนก่อนส่งเสมอ</text>
+  <text x="1250" y="260" font-size="12.5" fill="#22354f">รีบูตกลางทางก็ไม่หาย</text>
+  <text x="1250" y="284" font-size="12.5" fill="#22354f">~(1 แถว = 1 ไฟล์ → 1 ชุด = 1 ไฟล์)</text>
+
+  <!-- snake down -->
+  <path d="M1367 302 L1367 372 L1367 372" stroke="#33475b" stroke-width="2" marker-end="url(#a2)"/>
+  <path d="M1250 340 L1367 340 L1367 372" fill="none" stroke="#33475b" stroke-width="2" marker-end="url(#a2)"/>
+  <text x="1190" y="336" font-size="12" fill="#5b6f66">POST เมื่อไหร่ก็ได้ที่มีเน็ต</text>
+
+  <!-- row 2 (right to left) -->
+  <rect x="1232" y="390" width="270" height="180" rx="14" fill="#fdf4e4" stroke="#d3b071"/>
+  <circle cx="1262" cy="420" r="15" fill="#a97a10"/><text x="1262" y="426" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">6</text>
+  <text x="1288" y="426" font-size="16" font-weight="700" fill="#7a5300">POST /cloud/rows</text>
+  <text x="1250" y="458" font-size="12.5" fill="#6b5a2c">body = {"rows":[{...},{...}]} ครั้งเดียว</text>
+  <text x="1250" y="482" font-size="12.5" fill="#6b5a2c">keep-alive (ไม่ handshake ใหม่ทุกครั้ง)</text>
+  <text x="1250" y="506" font-size="12.5" fill="#6b5a2c">แนบ X-Auth-Token ถ้าตั้ง INGEST_TOKEN</text>
+  <text x="1250" y="530" font-size="12.5" fill="#6b5a2c">สำเร็จ → ลบไฟล์นั้นจาก spool</text>
+  <text x="1250" y="554" font-size="12.5" fill="#6b5a2c">พลาด → backoff 1·2·4·8·16·30 s</text>
+
+  <line x1="1230" y1="480" x2="1206" y2="480" stroke="#33475b" stroke-width="2" marker-end="url(#a2)"/>
+
+  <rect x="934" y="390" width="270" height="180" rx="14" fill="#fdf4e4" stroke="#d3b071"/>
+  <circle cx="964" cy="420" r="15" fill="#a97a10"/><text x="964" y="426" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">7</text>
+  <text x="990" y="426" font-size="16" font-weight="700" fill="#7a5300">cloud เก็บ</text>
+  <text x="952" y="458" font-size="12.5" fill="#6b5a2c">แปลง key ย่อ t/h/g/l/n/q/m/d/p/f/v/e</text>
+  <text x="952" y="482" font-size="12.5" fill="#6b5a2c">เขียนสำเนา SQLite (cloud.db) ทันที</text>
+  <text x="952" y="506" font-size="12.5" fill="#6b5a2c">คิวเบื้องหลัง → Google Sheets</text>
+  <text x="952" y="530" font-size="12.5" fill="#6b5a2c">อ่านชีตซ้ำทุก CLOUD_READ_TTL_S = 8 s</text>
+  <text x="952" y="554" font-size="12.5" fill="#6b5a2c">API ตอบหลังเขียนสำเนา (ไม่รอ Google)</text>
+
+  <line x1="932" y1="480" x2="908" y2="480" stroke="#33475b" stroke-width="2" marker-end="url(#a2)"/>
+
+  <rect x="636" y="390" width="270" height="180" rx="14" fill="#f6f0fb" stroke="#b89bd0"/>
+  <circle cx="666" cy="420" r="15" fill="#6b3f96"/><text x="666" y="426" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">8</text>
+  <text x="692" y="426" font-size="16" font-weight="700" fill="#4b2c66">GET /api/state</text>
+  <text x="654" y="458" font-size="12.5" fill="#593c70">รวมทุกอย่างที่ dashboard ต้องใช้</text>
+  <text x="654" y="482" font-size="12.5" fill="#593c70">rows 15 แถวล่าสุด · events 15 รายการ</text>
+  <text x="654" y="506" font-size="12.5" fill="#593c70">nodes + online/age · gateway · cloud info</text>
+  <text x="654" y="530" font-size="12.5" fill="#593c70">wardrobe (uses) · pick_cooldown_s</text>
+  <text x="654" y="554" font-size="12.5" fill="#593c70">online ถ้าข้อมูลใหม่กว่า ONLINE_WINDOW_S 90 s</text>
+
+  <line x1="634" y1="480" x2="610" y2="480" stroke="#33475b" stroke-width="2" marker-end="url(#a2)"/>
+
+  <rect x="338" y="390" width="270" height="180" rx="14" fill="#fdf4e4" stroke="#d3b071"/>
+  <circle cx="368" cy="420" r="15" fill="#a97a10"/><text x="368" y="426" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">9</text>
+  <text x="394" y="426" font-size="16" font-weight="700" fill="#7a5300">/api/summary</text>
+  <text x="356" y="458" font-size="12.5" fill="#6b5a2c">dashboard server แปลงให้ UI ใหม่</text>
+  <text x="356" y="482" font-size="12.5" fill="#6b5a2c">items ← wardrobe</text>
+  <text x="356" y="506" font-size="12.5" fill="#6b5a2c">sensors ← rows (15 แถว)</text>
+  <text x="356" y="530" font-size="12.5" fill="#6b5a2c">events/alerts ← events (pick → หมวดผ้า)</text>
+  <text x="356" y="554" font-size="12.5" fill="#6b5a2c">cloud ล่ม → HTTP 502 (ไม่โชว์ 0 หลอก)</text>
+
+  <line x1="336" y1="480" x2="312" y2="480" stroke="#33475b" stroke-width="2" marker-end="url(#a2)"/>
+
+  <rect x="40" y="390" width="270" height="180" rx="14" fill="#f2f5f3" stroke="#b7c3bb"/>
+  <circle cx="70" cy="420" r="15" fill="#3d5747"/><text x="70" y="426" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">10</text>
+  <text x="96" y="426" font-size="16" font-weight="700" fill="#334a3f">UI วาดผล</text>
+  <text x="58" y="458" font-size="12.5" fill="#3f574b">fetch /api/summary ทุก 15 s + ปุ่ม Refresh</text>
+  <text x="58" y="482" font-size="12.5" fill="#3f574b">Overview / Wardrobe / Outfits</text>
+  <text x="58" y="506" font-size="12.5" fill="#3f574b">Usage / Sensors / Alerts</text>
+  <text x="58" y="530" font-size="12.5" fill="#3f574b">พลาด → คงข้อมูลเดิม + ขึ้นสถานะขัดข้อง</text>
+  <text x="58" y="554" font-size="12.5" fill="#3f574b">(ไม่มี auto-retry ถี่ เพื่อไม่ถล่ม cloud)</text>
+
+  <rect x="40" y="606" width="1462" height="140" rx="12" fill="#f7f9f8" stroke="#cfd8d2"/>
+  <text x="60" y="634" font-size="14.5" font-weight="700" fill="#2b4038">ปริมาณจริงที่ควรเห็น</text>
+  <text x="60" y="658" font-size="13" fill="#3b5248">• อากาศนิ่ง: node ส่งแถวราว 1 แถว/นาที (heartbeat 60 s) · gateway ราว 2 แถว/นาที (30 s) → ไม่กี่แถว/นาที ไม่ใช่ทุกวินาที</text>
+  <text x="60" y="680" font-size="13" fill="#3b5248">• ค่าเปลี่ยนแรง (มีคนเดินผ่าน, เปิดพัดลม): ส่งทันทีเป็นรายแถว → เห็นกราฟแถวต่อนาทีพุ่งขึ้น</text>
+  <text x="60" y="702" font-size="13" fill="#3b5248">• ฝั่ง cloud: 1 HTTP POST ต่อ 1 ชุด (สูงสุด 16 แถว) แทนที่จะเป็น 1 POST ต่อ 1 แถว → request ลดลงราว 90%</text>
+  <text x="60" y="724" font-size="13" fill="#3b5248">• dashboard เห็นข้อมูลช้าได้ถึง 15 s (รอบรีเฟรช) + อายุข้อมูลจริงที่ cloud ส่งมา (อายุข้อมูลไม่ปนกับเวลาเครื่อง)</text>
+</svg>

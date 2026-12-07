@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 820" width="1560" height="820" font-family="'Segoe UI','IBM Plex Sans Thai',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#33475b"/>
+    </marker>
+    <marker id="arrW" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#b06a00"/>
+    </marker>
+  </defs>
+
+  <rect width="1560" height="820" fill="#ffffff"/>
+  <text x="40" y="52" font-size="27" font-weight="700" fill="#1f3b30">WearWise — สถาปัตยกรรมระบบ (4 ชั้น)</text>
+  <text x="40" y="80" font-size="15" fill="#5b6f66">เฟิร์มแวร์ 2 บอร์ด → cloud/AI/dashboard บนเครื่องในวง LAN เดียวกัน · ทุกเวลาเป็นค่าที่ตั้งจริงใน config</text>
+
+  <!-- ============ layer 1: node ============ -->
+  <rect x="40" y="112" width="316" height="336" rx="16" fill="#e9f5ec" stroke="#8cb99a"/>
+  <text x="58" y="142" font-size="17" font-weight="700" fill="#1f5c39">1) Sensor node NA709</text>
+  <text x="58" y="164" font-size="12.5" fill="#41604f">ESP32 · อ่านเซนเซอร์ + ตัดสินพัดลมเอง</text>
+  <text x="58" y="196" font-size="13" fill="#23483a">DHT22 · GPIO 4 · อุณหภูมิ/ความชื้น</text>
+  <text x="58" y="220" font-size="13" fill="#23483a">MQ-135 · GPIO 34 · ก๊าซ (divider)</text>
+  <text x="58" y="244" font-size="13" fill="#23483a">BH1750 · I2C 21/22 · แสง lux</text>
+  <text x="58" y="268" font-size="13" fill="#23483a">KY-019 · GPIO 25 → พัดลม 5V</text>
+
+  <rect x="54" y="284" width="288" height="76" rx="9" fill="#ffffff" stroke="#b9d3c1"/>
+  <text x="66" y="306" font-size="12" fill="#2f5545">อ่านทุก 5 s (SAMPLE_INTERVAL_MS)</text>
+  <text x="66" y="328" font-size="12" fill="#2f5545">เปิด: HUM ≥ 75% · GAS ≥ 450</text>
+  <text x="66" y="350" font-size="12" fill="#2f5545">ปิด: HUM &lt; 65% และ GAS &lt; 350</text>
+
+  <rect x="54" y="370" width="288" height="64" rx="9" fill="#ffffff" stroke="#b9d3c1"/>
+  <text x="66" y="392" font-size="12" fill="#2f5545">ไฟ: 18650 → MT3608 5.0V</text>
+  <text x="66" y="414" font-size="12" fill="#2f5545">NODE_UPLOAD 0/1 = ESP-NOW · 2 = HTTP</text>
+
+  <!-- arrows node <-> gateway -->
+  <line x1="358" y1="232" x2="496" y2="232" stroke="#33475b" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="362" y="212" font-size="12" font-weight="600" fill="#33475b">ESP-NOW</text>
+  <text x="362" y="250" font-size="12" fill="#33475b">SensorPacket</text>
+  <line x1="496" y1="300" x2="358" y2="300" stroke="#33475b" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="404" y="322" font-size="12" fill="#33475b">AckPacket</text>
+
+  <!-- ============ layer 2: gateway ============ -->
+  <rect x="498" y="112" width="318" height="336" rx="16" fill="#e9f0fb" stroke="#8fa9cf"/>
+  <text x="516" y="142" font-size="17" font-weight="700" fill="#1c3f78">2) Gateway CB302</text>
+  <text x="516" y="164" font-size="12.5" fill="#3d557a">ESP32-S3 · ack, กล้อง, servo, ขึ้น cloud</text>
+  <text x="516" y="196" font-size="13" fill="#22354f">รับ ESP-NOW + ตอบ ack (espnow_rx)</text>
+  <text x="516" y="220" font-size="13" fill="#22354f">HC-SR04 · 14 / 21 · ระยะ+คน</text>
+  <text x="516" y="244" font-size="13" fill="#22354f">OV7670 → JPEG q60 (QVGA) → AI</text>
+  <text x="516" y="268" font-size="13" fill="#22354f">Servo 40 ← x_norm (20°+x·140°)</text>
+
+  <rect x="512" y="284" width="290" height="76" rx="9" fill="#ffffff" stroke="#b5c6df"/>
+  <text x="524" y="306" font-size="12" fill="#2b425f">deadband: temp .3 · hum 1 · gas 10</text>
+  <text x="524" y="328" font-size="12" fill="#2b425f">lux 10 · dist 5 cm</text>
+  <text x="524" y="350" font-size="12" fill="#2b425f">heartbeat: gateway 30 s · node 60 s</text>
+
+  <rect x="512" y="370" width="290" height="64" rx="9" fill="#ffffff" stroke="#b5c6df"/>
+  <text x="524" y="392" font-size="12" fill="#2b425f">spool LittleFS 7 MB · max 1600 งาน</text>
+  <text x="524" y="414" font-size="12" fill="#2b425f">รวมชุด: 16 แถว / 2500 B / 4 s</text>
+
+  <!-- arrows gateway <-> server -->
+  <line x1="818" y1="196" x2="936" y2="196" stroke="#33475b" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="824" y="178" font-size="12" font-weight="600" fill="#33475b">HTTP</text>
+  <text x="824" y="214" font-size="12" fill="#33475b">/cloud/rows</text>
+  <line x1="936" y1="262" x2="818" y2="262" stroke="#33475b" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="852" y="284" font-size="12" fill="#33475b">/estop</text>
+  <line x1="818" y1="330" x2="936" y2="330" stroke="#33475b" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="824" y="352" font-size="12" fill="#33475b">/ai/aim</text>
+
+  <!-- ============ layer 3: server ============ -->
+  <rect x="938" y="112" width="582" height="336" rx="16" fill="#fdf4e4" stroke="#d3b071"/>
+  <text x="958" y="142" font-size="17" font-weight="700" fill="#7a5300">3) เครื่อง server ในวง LAN</text>
+  <text x="958" y="164" font-size="12.5" fill="#7c6432">ต้องเปิด cloud + dashboard · AI เปิดเมื่อใช้กล้อง</text>
+
+  <rect x="958" y="180" width="262" height="108" rx="10" fill="#ffffff" stroke="#dcc492"/>
+  <text x="972" y="204" font-size="14" font-weight="700" fill="#5f4a14">cloud  :8000</text>
+  <text x="972" y="226" font-size="12" fill="#6b5a2c">รับแถว / event / นับหยิบ</text>
+  <text x="972" y="246" font-size="12" fill="#6b5a2c">GET /api/state ให้ dashboard</text>
+  <text x="972" y="266" font-size="12" fill="#6b5a2c">POST /api/estop → gateway</text>
+
+  <rect x="1238" y="180" width="262" height="108" rx="10" fill="#ffffff" stroke="#dcc492"/>
+  <text x="1252" y="204" font-size="14" font-weight="700" fill="#5f4a14">AI  :8001</text>
+  <text x="1252" y="226" font-size="12" fill="#6b5a2c">POST /ai/aim → found, x_norm</text>
+  <text x="1252" y="246" font-size="12" fill="#6b5a2c">คน: YOLOv8 หรือ HOG</text>
+  <text x="1252" y="266" font-size="12" fill="#6b5a2c">ผ้า: MobileNetV3 หรือ HSV</text>
+
+  <rect x="958" y="302" width="262" height="116" rx="10" fill="#ffffff" stroke="#dcc492"/>
+  <text x="972" y="326" font-size="14" font-weight="700" fill="#5f4a14">dashboard  :8080</text>
+  <text x="972" y="348" font-size="12" fill="#6b5a2c">UI 6 หน้า + /api/summary</text>
+  <text x="972" y="368" font-size="12" fill="#6b5a2c">แปลง state → items/events/</text>
+  <text x="972" y="386" font-size="12" fill="#6b5a2c">sensors/alerts · รีเฟรช 15 s</text>
+  <text x="972" y="406" font-size="12" fill="#6b5a2c">static + proxy (ไม่ต้องมี build)</text>
+
+  <rect x="1238" y="302" width="262" height="116" rx="10" fill="#f6f0fb" stroke="#b89bd0"/>
+  <text x="1252" y="326" font-size="14" font-weight="700" fill="#4b2c66">ที่เก็บข้อมูล</text>
+  <text x="1252" y="348" font-size="12" fill="#593c70">Google Sheets (script / SA)</text>
+  <text x="1252" y="368" font-size="12" fill="#593c70">+ สำเนา SQLite (cloud.db)</text>
+  <text x="1252" y="386" font-size="12" fill="#593c70">Discord webhook</text>
+  <text x="1252" y="406" font-size="12" fill="#593c70">(NOTIFY_KINDS)</text>
+
+  <!-- ============ layer 4: user ============ -->
+  <rect x="40" y="500" width="316" height="140" rx="16" fill="#f2f5f3" stroke="#b7c3bb"/>
+  <text x="58" y="530" font-size="16" font-weight="700" fill="#334a3f">4) ผู้ใช้</text>
+  <text x="58" y="558" font-size="13" fill="#3f574b">เบราว์เซอร์ → server:8080</text>
+  <text x="58" y="582" font-size="13" fill="#3f574b">popup_watch.py → แจ้งเตือน + E-stop</text>
+  <text x="58" y="606" font-size="13" fill="#3f574b">board_watch.py → บอร์ดออนไลน์</text>
+  <text x="58" y="630" font-size="13" fill="#3f574b">run.py → เปิดทั้งระบบทีเดียว</text>
+
+  <line x1="358" y1="570" x2="936" y2="570" stroke="#b06a00" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrW)"/>
+  <text x="470" y="558" font-size="12.5" fill="#b06a00">HTTP ภายใน LAN — ไม่ต้อง forward port ออกอินเทอร์เน็ต</text>
+
+  <rect x="40" y="672" width="1480" height="112" rx="12" fill="#f7f9f8" stroke="#cfd8d2"/>
+  <text x="60" y="700" font-size="14.5" font-weight="700" fill="#2b4038">กุญแจสำคัญของการออกแบบ</text>
+  <text x="60" y="724" font-size="13" fill="#3b5248">• node ตัดสินพัดลมเอง → ไม่ต้องรอคำสั่งทางอากาศ (ตอบสนองในรอบ 5 s) gateway แค่รับสถานะไปรายงาน</text>
+  <text x="60" y="746" font-size="13" fill="#3b5248">• ทุกอย่างที่ต้องขึ้น cloud ถูกเขียนลง flash ก่อน (store-and-forward) → เน็ตหลุดข้อมูลไม่หาย</text>
+  <text x="60" y="768" font-size="13" fill="#3b5248">• dashboard อ่านทางเดียว (read-only) · คำสั่งทุกตัว (estop/reset) วิ่ง dashboard → cloud → gateway เท่านั้น</text>
+</svg>

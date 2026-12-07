@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 760" width="1560" height="760" font-family="'Segoe UI','IBM Plex Sans Thai',sans-serif">
+  <defs>
+    <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#33475b"/>
+    </marker>
+    <marker id="a4r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#a33b3b"/>
+    </marker>
+    <marker id="a4g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f7a4d"/>
+    </marker>
+  </defs>
+  <rect width="1560" height="760" fill="#ffffff"/>
+  <text x="40" y="48" font-size="26" font-weight="700" fill="#1f3b30">เมื่อเน็ตหลุด: spool ใน flash + backoff + ค่าเฉลี่ยรายนาที</text>
+  <text x="40" y="76" font-size="15" fill="#5b6f66">ข้อมูลไม่หายเมื่อ Wi-Fi หรือ cloud ล่ม — gateway เป็นผู้รับผิดชอบคนเดียว (node ไม่ต้องรู้)</text>
+
+  <!-- step 1 -->
+  <rect x="40" y="118" width="320" height="150" rx="14" fill="#e9f0fb" stroke="#8fa9cf"/>
+  <text x="60" y="148" font-size="16" font-weight="700" fill="#1c3f78">1) มีงานใหม่ใน queue</text>
+  <text x="58" y="176" font-size="12.5" fill="#22354f">task net ตื่นมาดูทุก UPLOAD_WAKE_MS = 250 ms</text>
+  <text x="58" y="200" font-size="12.5" fill="#22354f">หยิบไฟล์เก่าสุด (ชื่อเรียงตามลำดับ)</text>
+  <text x="58" y="224" font-size="12.5" fill="#22354f">POST /cloud/rows · keep-alive</text>
+  <text x="58" y="248" font-size="12.5" fill="#22354f">สำเร็จ → ลบไฟล์ · พลาด → เก็บไว้</text>
+
+  <line x1="362" y1="193" x2="404" y2="193" stroke="#33475b" stroke-width="2" marker-end="url(#a4)"/>
+
+  <!-- step 2 -->
+  <rect x="406" y="118" width="320" height="150" rx="14" fill="#fdf0ee" stroke="#e0b3ab"/>
+  <text x="426" y="148" font-size="16" font-weight="700" fill="#8f2f28">2) ส่งไม่สำเร็จ → backoff</text>
+  <text x="424" y="176" font-size="12.5" fill="#6d3a35">รอ 1 → 2 → 4 → 8 → 16 → 30 s (เพดาน)</text>
+  <text x="424" y="200" font-size="12.5" fill="#6d3a35">UPLOAD_BACKOFF_MIN_MS/MAX_MS</text>
+  <text x="424" y="224" font-size="12.5" fill="#6d3a35">เดิมลองใหม่ทุก 250 ms = ยิ่งถล่ม cloud</text>
+  <text x="424" y="248" font-size="12.5" fill="#6d3a35">สำเร็จครั้งแรก → รีเซ็ตเป็น 1 s ทันที</text>
+
+  <line x1="728" y1="193" x2="770" y2="193" stroke="#a33b3b" stroke-width="2" marker-end="url(#a4r)"/>
+
+  <!-- step 3 -->
+  <rect x="772" y="118" width="320" height="150" rx="14" fill="#e9f0fb" stroke="#8fa9cf"/>
+  <text x="792" y="148" font-size="16" font-weight="700" fill="#1c3f78">3) งานสะสมใน spool</text>
+  <text x="790" y="176" font-size="12.5" fill="#22354f">LittleFS /spool · เพดาน SPOOL_MAX_JOBS 1600</text>
+  <text x="790" y="200" font-size="12.5" fill="#22354f">≈ 6.5 MB จากพื้นที่ราว 7 MB</text>
+  <text x="790" y="224" font-size="12.5" fill="#22354f">ไม่เขียนทับของเก่า (กันข้อมูลหาย)</text>
+  <text x="790" y="248" font-size="12.5" fill="#22354f">รีบูต/ไฟดับ → ยังอยู่ครบ</text>
+
+  <line x1="1094" y1="193" x2="1136" y2="193" stroke="#33475b" stroke-width="2" marker-end="url(#a4)"/>
+
+  <!-- step 4 -->
+  <rect x="1138" y="118" width="382" height="150" rx="14" fill="#f6f0fb" stroke="#b89bd0"/>
+  <text x="1158" y="148" font-size="16" font-weight="700" fill="#4b2c66">4) เกิน 15 นาที → รวมเป็นค่าเฉลี่ย</text>
+  <text x="1156" y="176" font-size="12.5" fill="#593c70">SPOOL_RAW_WINDOW_MS = 15 min เก็บดิบทุกแถว</text>
+  <text x="1156" y="200" font-size="12.5" fill="#593c70">หลังจากนั้นรวมเป็น 1 ไฟล์/นาที (avg temp/hum/gas/lux)</text>
+  <text x="1156" y="224" font-size="12.5" fill="#593c70">ออฟไลน์ 24 ชม. ≈ 1,440 ไฟล์ ≈ 5.9 MB (ไม่ล้น)</text>
+  <text x="1156" y="248" font-size="12.5" fill="#593c70">task compact แยกคอร์/priority ต่ำ ไม่บล็อก HTTP</text>
+
+  <!-- return path -->
+  <path d="M1329 270 L1329 330 L780 330 L780 396" fill="none" stroke="#2f7a4d" stroke-width="2" marker-end="url(#a4g)"/>
+  <text x="800" y="320" font-size="13" font-weight="600" fill="#2f7a4d">cloud / Wi-Fi กลับมา → ส่งต่อทันที เริ่มจากงานเก่าสุด</text>
+
+  <rect x="40" y="398" width="700" height="150" rx="14" fill="#e9f5ec" stroke="#8cb99a"/>
+  <text x="60" y="428" font-size="16" font-weight="700" fill="#1f5c39">ผลลัพธ์ที่ควรเล่าในเล่ม (M7 / E4)</text>
+  <text x="58" y="456" font-size="12.5" fill="#23483a">ลำดับข้อมูลบน cloud ยังถูกต้อง — ไฟล์เรียงตาม seq และไม่เขียนทับ</text>
+  <text x="58" y="480" font-size="12.5" fill="#23483a">หลังเน็ตกลับ ข้อมูลย้อนหลังจะไหลขึ้นเองโดยไม่ต้องรีสตาร์ต</text>
+  <text x="58" y="504" font-size="12.5" fill="#23483a">ช่วงที่หลุดเป็นรายแถว (≤15 นาที) ยังเป็นข้อมูลดิบ · หลังจากนั้นเป็นค่าเฉลี่ย (ต้องระบุในเล่ม)</text>
+  <text x="58" y="528" font-size="12.5" fill="#23483a">ทดสอบได้ด้วยการถอด Wi-Fi gateway 1–2 นาที แล้วดู log [net] ... ถอยหลัง N ms</text>
+
+  <rect x="762" y="398" width="758" height="150" rx="14" fill="#f7f9f8" stroke="#cfd8d2"/>
+  <text x="782" y="428" font-size="16" font-weight="700" fill="#2b4038">ทำไมต้องเก็บเป็น “ชุด”</text>
+  <text x="780" y="456" font-size="12.5" fill="#3b5248">เดิม 1 แถว = 1 ไฟล์ + 1 POST (TCP handshake ใหม่ทุกครั้ง) → node 5 s + gateway 30 s ก็ยังตามไม่ทัน</text>
+  <text x="780" y="480" font-size="12.5" fill="#3b5248">ตอนนี้ดอง 16 แถว/2500 B/4 s แล้วยิงครั้งเดียว → จำนวนไฟล์และ request ลดลงราว 90%</text>
+  <text x="780" y="504" font-size="12.5" fill="#3b5248">ชุดหนึ่งต้องอยู่ภายในนาทีเดียวกันเสมอ (ขึ้นนาทีใหม่ = เทชุดเดิมก่อน) เพื่อให้รวมค่าเฉลี่ยรายนาทีถูกต้อง</text>
+  <text x="780" y="528" font-size="12.5" fill="#3b5248">ฝั่ง cloud รับได้ทั้งแถวเดี่ยวและ {"rows":[...]} — node โหมด NODE_UPLOAD 2 ก็ใช้รูปแบบเดียวกัน</text>
+
+  <rect x="40" y="580" width="1480" height="150" rx="12" fill="#fdf4e4" stroke="#d3b071"/>
+  <text x="60" y="610" font-size="14.5" font-weight="700" fill="#7a5300">ตัวเลขที่ใช้ตัดสิน (ทั้งหมดอยู่ใน gateway/config.h)</text>
+  <text x="60" y="636" font-size="13" fill="#6b5a2c">SPOOL_MAX_JOBS 1600 · SPOOL_RAW_WINDOW_MS 15 นาที · SPOOL_RAW_KEEP_MIN 15 · ROW_BATCH_MAX 16</text>
+  <text x="60" y="660" font-size="13" fill="#6b5a2c">ROW_BATCH_BYTES 2500 · ROW_BATCH_MAX_MS 4000 · UPLOAD_WAKE_MS 250 · UPLOAD_BACKOFF_MIN_MS 1000 · UPLOAD_BACKOFF_MAX_MS 30000</text>
+  <text x="60" y="684" font-size="13" fill="#6b5a2c">GET /status บน gateway (port 80) รายงาน queued_jobs, net_ms, ai_rt_ms, ai_ms, wifi_rssi, wifi_channel → ใช้เก็บตารางผลวัด</text>
+  <text x="60" y="708" font-size="13" fill="#6b5a2c">หาก spool เต็มจริง ๆ ระบบจะไม่เขียนทับของเก่า — ตรวจด้วย /status แล้วแก้ที่ต้นเหตุ (เน็ต/cloud ล่มนาน)</text>
+</svg>

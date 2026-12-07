@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 800" width="1560" height="800" font-family="'Segoe UI','IBM Plex Sans Thai',sans-serif">
+  <defs>
+    <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#33475b"/>
+    </marker>
+    <marker id="a3r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#a33b3b"/>
+    </marker>
+  </defs>
+  <rect width="1560" height="800" fill="#ffffff"/>
+  <text x="40" y="48" font-size="26" font-weight="700" fill="#1f3b30">วงจร AI + การนับ “หยิบ 1 ครั้ง” (M4 closed loop)</text>
+  <text x="40" y="76" font-size="15" fill="#5b6f66">เกิดทั้งหมดตอนมีคนมายืนหน้าระยะ &lt; PERSON_CM (80 ซม.) — ไม่มีคน = ไม่มีการเรียก AI และไม่กินไฟกล้อง</text>
+
+  <!-- row 1 -->
+  <rect x="40" y="118" width="270" height="186" rx="14" fill="#e9f5ec" stroke="#8cb99a"/>
+  <circle cx="70" cy="148" r="15" fill="#2f7a4d"/><text x="70" y="154" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">1</text>
+  <text x="96" y="154" font-size="16" font-weight="700" fill="#1f5c39">มีคนหน้ากล้อง</text>
+  <text x="58" y="186" font-size="12.5" fill="#23483a">HC-SR04 วัดระยะทุก CONTROL_INTERVAL_MS</text>
+  <text x="58" y="210" font-size="12.5" fill="#23483a">ระยะ &lt; 80 cm → personPresent = true</text>
+  <text x="58" y="234" font-size="12.5" fill="#23483a">ขอบขาขึ้น (edge) เท่านั้นที่เริ่มชุดใหม่</text>
+  <text x="58" y="258" font-size="12.5" fill="#23483a">ยืนแช่ต่อเนื่อง ≠ นับซ้ำ</text>
+  <text x="58" y="282" font-size="12.5" fill="#23483a">สถานะ person/fan/dist ถูกส่งขึ้น cloud ด้วย</text>
+
+  <line x1="312" y1="210" x2="336" y2="210" stroke="#33475b" stroke-width="2" marker-end="url(#a3)"/>
+
+  <rect x="338" y="118" width="270" height="186" rx="14" fill="#e9f0fb" stroke="#8fa9cf"/>
+  <circle cx="368" cy="148" r="15" fill="#2b5996"/><text x="368" y="154" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+  <text x="394" y="154" font-size="16" font-weight="700" fill="#1c3f78">เปิดชุดจับภาพ 20 s</text>
+  <text x="356" y="186" font-size="12.5" fill="#22354f">AI_SESSION_MS = 20 s</text>
+  <text x="356" y="210" font-size="12.5" fill="#22354f">จับภาพทุก AI_INTERVAL_MS = 5 s</text>
+  <text x="356" y="234" font-size="12.5" fill="#22354f">QVGA + JPEG quality 60 (ไฟล์เล็ก)</text>
+  <text x="356" y="258" font-size="12.5" fill="#22354f">≈ 4 เฟรมต่อชุด</text>
+  <text x="356" y="282" font-size="12.5" fill="#22354f">จำป้ายได้สูงสุด PICK_MAX_LABELS = 8</text>
+
+  <line x1="610" y1="210" x2="634" y2="210" stroke="#33475b" stroke-width="2" marker-end="url(#a3)"/>
+
+  <rect x="636" y="118" width="270" height="186" rx="14" fill="#f6f0fb" stroke="#b89bd0"/>
+  <circle cx="666" cy="148" r="15" fill="#6b3f96"/><text x="666" y="154" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">3</text>
+  <text x="692" y="154" font-size="16" font-weight="700" fill="#4b2c66">POST /ai/aim</text>
+  <text x="654" y="186" font-size="12.5" fill="#593c70">body: node_id, image_b64, t_sent</text>
+  <text x="654" y="210" font-size="12.5" fill="#593c70">timeout HTTP_TIMEOUT_MS = 5 s</text>
+  <text x="654" y="234" font-size="12.5" fill="#593c70">keep-alive: ต่อ TCP ค้างไว้</text>
+  <text x="654" y="258" font-size="12.5" fill="#593c70">แนบ X-Auth-Token ถ้าตั้ง API_TOKEN</text>
+  <text x="654" y="282" font-size="12.5" fill="#593c70">ช้ากว่า 5 s → ตัดทิ้ง ไม่ block task อื่น</text>
+
+  <line x1="908" y1="210" x2="932" y2="210" stroke="#33475b" stroke-width="2" marker-end="url(#a3)"/>
+
+  <rect x="934" y="118" width="270" height="186" rx="14" fill="#f6f0fb" stroke="#b89bd0"/>
+  <circle cx="964" cy="148" r="15" fill="#6b3f96"/><text x="964" y="154" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">4</text>
+  <text x="990" y="154" font-size="16" font-weight="700" fill="#4b2c66">AI ประมวลผล</text>
+  <text x="952" y="186" font-size="12.5" fill="#593c70">หาคน: YOLOv8 (classes=[0]) หรือ HOG+SVM</text>
+  <text x="952" y="210" font-size="12.5" fill="#593c70">เลือกกรอบที่พื้นที่ใหญ่สุด (ใกล้สุด)</text>
+  <text x="952" y="234" font-size="12.5" fill="#593c70">x_norm = จุดกลางแนวนอน / ความกว้าง</text>
+  <text x="952" y="258" font-size="12.5" fill="#593c70">จำแนกผ้า: MobileNetV3 (jersey/skirt/jean…)</text>
+  <text x="952" y="282" font-size="12.5" fill="#593c70">หรือกฎสี HSV → label + category</text>
+
+  <line x1="1206" y1="210" x2="1230" y2="210" stroke="#33475b" stroke-width="2" marker-end="url(#a3)"/>
+
+  <rect x="1232" y="118" width="270" height="186" rx="14" fill="#e9f0fb" stroke="#8fa9cf"/>
+  <circle cx="1262" cy="148" r="15" fill="#2b5996"/><text x="1262" y="154" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">5</text>
+  <text x="1288" y="154" font-size="16" font-weight="700" fill="#1c3f78">servo หมุนตามคน</text>
+  <text x="1250" y="186" font-size="12.5" fill="#22354f">มุม = SERVO_MIN + x_norm × (MAX−MIN)</text>
+  <text x="1250" y="210" font-size="12.5" fill="#22354f">= 20° + x × 140°  (ช่วง 20°–160°)</text>
+  <text x="1250" y="234" font-size="12.5" fill="#22354f">found=false → กลับมุมปลอดภัย 90°</text>
+  <text x="1250" y="258" font-size="12.5" fill="#22354f">ความกว้างพัลส์ 1000–2000 µs (SG90)</text>
+  <text x="1250" y="282" font-size="12.5" fill="#22354f">มุมที่สั่งถูกส่งขึ้น cloud ทุกแถว</text>
+
+  <!-- down to row 2 -->
+  <path d="M1367 306 L1367 350 L1367 386" fill="none" stroke="#33475b" stroke-width="2" marker-end="url(#a3)"/>
+  <text x="930" y="344" font-size="12" fill="#5b6f66">จบชุดจับภาพ (20 s) → สรุปผลทั้งชุด</text>
+
+  <!-- row 2 right to left -->
+  <rect x="1232" y="392" width="270" height="186" rx="14" fill="#e9f0fb" stroke="#8fa9cf"/>
+  <circle cx="1262" cy="422" r="15" fill="#2b5996"/><text x="1262" y="428" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">6</text>
+  <text x="1288" y="428" font-size="16" font-weight="700" fill="#1c3f78">สรุปเป็น 1 ครั้ง</text>
+  <text x="1250" y="460" font-size="12.5" fill="#22354f">นับป้ายที่ AI ตอบในชุดนี้</text>
+  <text x="1250" y="484" font-size="12.5" fill="#22354f">เลือกป้ายที่เจอบ่อยที่สุด = 1 ครั้งหยิบ</text>
+  <text x="1250" y="508" font-size="12.5" fill="#22354f">POST /api/pick  {label, node_id}</text>
+  <text x="1250" y="532" font-size="12.5" fill="#22354f">ไม่ส่งถ้าชุดนี้ AI ไม่เห็นผ้าเลย</text>
+  <text x="1250" y="556" font-size="12.5" fill="#22354f">หลังสรุป: ต้องพ้นระยะ + เว้น 60 s</text>
+
+  <line x1="1230" y1="482" x2="1206" y2="482" stroke="#33475b" stroke-width="2" marker-end="url(#a3)"/>
+
+  <rect x="934" y="392" width="270" height="186" rx="14" fill="#fdf4e4" stroke="#d3b071"/>
+  <circle cx="964" cy="422" r="15" fill="#a97a10"/><text x="964" y="428" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">7</text>
+  <text x="990" y="428" font-size="16" font-weight="700" fill="#7a5300">cloud นับ + เก็บ</text>
+  <text x="952" y="460" font-size="12.5" fill="#6b5a2c">cooldown 5 s ต่อ node (PICK_COOLDOWN_S)</text>
+  <text x="952" y="484" font-size="12.5" fill="#6b5a2c">ในเวลานั้น counted=false (ไม่นับซ้ำ)</text>
+  <text x="952" y="508" font-size="12.5" fill="#6b5a2c">นับจริง → wardrobe.uses + 1</text>
+  <text x="952" y="532" font-size="12.5" fill="#6b5a2c">+ event kind=pick (text = ชื่อชุด)</text>
+  <text x="952" y="556" font-size="12.5" fill="#6b5a2c">ชื่อใหม่ที่ไม่อยู่ในตู้ → เพิ่มแถวให้เอง</text>
+
+  <line x1="932" y1="482" x2="908" y2="482" stroke="#33475b" stroke-width="2" marker-end="url(#a3)"/>
+
+  <rect x="636" y="392" width="270" height="186" rx="14" fill="#fdf4e4" stroke="#d3b071"/>
+  <circle cx="666" cy="422" r="15" fill="#a97a10"/><text x="666" y="428" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">8</text>
+  <text x="692" y="428" font-size="16" font-weight="700" fill="#7a5300">dashboard เห็นผล</text>
+  <text x="654" y="460" font-size="12.5" fill="#6b5a2c">/api/summary รวม pick event เป็นหมวด</text>
+  <text x="654" y="484" font-size="12.5" fill="#6b5a2c">(เสื้อ / กางเกง / กระโปรง)</text>
+  <text x="654" y="508" font-size="12.5" fill="#6b5a2c">หน้า Usage = กราฟต่อหมวด + ประวัติ</text>
+  <text x="654" y="532" font-size="12.5" fill="#6b5a2c">หน้า Wardrobe = การ์ดรายชุด (uses)</text>
+  <text x="654" y="556" font-size="12.5" fill="#6b5a2c">ทำงานช้าสุด 15 s (รอบรีเฟรช UI)</text>
+
+  <rect x="40" y="604" width="700" height="176" rx="12" fill="#fdf0ee" stroke="#e0b3ab"/>
+  <text x="60" y="632" font-size="14.5" font-weight="700" fill="#8f2f28">ทางออกที่หยุดวงจร (ต้องรู้ไว้)</text>
+  <text x="60" y="658" font-size="13" fill="#6d3a35">• หยุดฉุกเฉิน: dashboard → cloud /api/estop → gateway /estop → ack บอก node → node ปิดพัดลมเอง</text>
+  <text x="60" y="680" font-size="13" fill="#6d3a35">• ในโหมด FAN_ON_NODE 1 gateway สั่งตัดไฟพัดลมตรง ๆ ไม่ได้ — รอ node เห็น estop ใน ack (≤ 5 s)</text>
+  <text x="60" y="702" font-size="13" fill="#6d3a35">• estop ระหว่างชุดจับภาพ → ปิดชุดทันที กล้องกลับ 90°</text>
+  <text x="60" y="724" font-size="13" fill="#6d3a35">• AI ไม่ตอบ/ช้า → ไม่นับหยิบ (ข้อมูลเซนเซอร์ยังขึ้น cloud ปกติ)</text>
+  <text x="60" y="746" font-size="13" fill="#6d3a35">• กล้องพังแต่ HC-SR04 ยังดี → ยังรู้ว่ามีคน แต่จะไม่ได้ label</text>
+
+  <rect x="762" y="604" width="740" height="176" rx="12" fill="#f7f9f8" stroke="#cfd8d2"/>
+  <text x="782" y="632" font-size="14.5" font-weight="700" fill="#2b4038">ทำไมต้องมี cooldown สองชั้น</text>
+  <text x="782" y="658" font-size="13" fill="#3b5248">1) ฝั่งบอร์ด (PICK_COOLDOWN_MS 60 s + ต้องพ้นระยะก่อน) → กันคนยืนแช่หน้าตู้แล้วนับหยิบรัว ๆ</text>
+  <text x="782" y="680" font-size="13" fill="#3b5248">2) ฝั่ง cloud (PICK_COOLDOWN_S 5 s ต่อ node) → กัน gateway สองตัว/รีบูตแล้วส่งซ้ำในเสี้ยววินาที</text>
+  <text x="782" y="706" font-size="13" fill="#3b5248">ผลคือ “1 การหยิบ = 1 ชุดจับภาพ = 1 ครั้ง” และยอดในตาราง wardrobe ตรงกับกราฟหน้าจอ</text>
+  <text x="782" y="732" font-size="13" fill="#3b5248">ข้อจำกัด: เป็นการเดาจากภาพนิ่ง ไม่ใช่การติดตามมือ — รายงานในเล่มควรระบุตรงนี้</text>
+</svg>
