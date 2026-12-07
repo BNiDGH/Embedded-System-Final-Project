@@ -210,6 +210,16 @@ leveling) และกู้โครงสร้างได้เมื่อ�
 เหตุผลที่แยกชั้น: แต่ละชั้นทดสอบแยกได้ (node ไม่ต้องมีเน็ต, gateway ไม่ต้องมี AI,
 cloud เปลี่ยนที่เก็บได้โดยไม่แตะเฟิร์มแวร์)
 
+![สถาปัตยกรรม 4 ชั้น](../how_it_work/images/01-architecture.png)
+
+**ภาพที่ 3.1** สถาปัตยกรรม 4 ชั้น — node (ESP32) อ่านเซนเซอร์และตัดสินพัดลมเอง
+ส่ง `SensorPacket` ผ่าน ESP-NOW พร้อมรอ `AckPacket` ไป gateway (ESP32-S3) ซึ่งรวมระยะ
+จาก HC-SR04 และภาพจาก OV7670 ก่อนเขียนลง spool แล้ว POST ขึ้น cloud (FastAPI) ที่เก็บลง
+Google Sheets/SQLite และให้ dashboard อ่านผ่าน `/api/state` → `/api/summary`
+(ตัวเลขทุกตัวในภาพเป็นค่าจริงจาก `config.h`)
+
+> ภาพต้นฉบับ editable: [`../how_it_work/images/01-architecture.svg`](../how_it_work/images/01-architecture.svg)
+
 ### 3.2 ฮาร์ดแวร์
 
 รายละเอียดผังขา/BOM/netlist อยู่ใน `board/README.md` (เอกสารเดียวของชั้น board)
@@ -230,6 +240,16 @@ cloud เปลี่ยนที่เก็บได้โดยไม่แ�
 | gateway → cloud | `POST /cloud/rows` | key ย่อ `n q t h g l m d p f v e` + `note` |
 | gateway → AI | `POST /ai/aim` | `image_b64`, `t_sent`, `approach` |
 | AI → gateway | JSON | `found`, `label`, `confidence`, `x_norm`, `ai_ms` |
+
+![เส้นทางข้อมูลเซนเซอร์ 10 ขั้น](../how_it_work/images/02-sensor-flow.png)
+
+**ภาพที่ 3.2** เส้นทางข้อมูลเซนเซอร์ 10 ขั้น — จากการอ่านค่า DHT22/MQ-135/BH1750 ทุก 5 s
+บน node → ส่ง ESP-NOW พร้อม ack/retry → gateway กรองด้วย deadband แล้วรวมเป็นชุด
+(16 แถว / 2500 B / 4 s) → เขียน spool ก่อนส่ง → `POST /cloud/rows` → cloud เขียนสำเนา
+SQLite + คิวลง Google Sheets → dashboard อ่าน `/api/state` แปลงเป็น `/api/summary`
+แล้ววาดผลทุก 15 s
+
+> ภาพต้นฉบับ editable: [`../how_it_work/images/02-sensor-flow.svg`](../how_it_work/images/02-sensor-flow.svg)
 
 ### 3.4 การลดภาระการส่งข้อมูล
 
@@ -258,6 +278,15 @@ cloud เปลี่ยนที่เก็บได้โดยไม่แ�
   (~345 MB) ล้น 7 MB ในไม่กี่นาที ขณะที่ค่าเฉลี่ย 1 นาที ≈ 1,440 ไฟล์/วัน (~5.9 MB)
   อยู่ได้ราว 24 ชั่วโมง
 - มี `backoff` 1–30 s และ `rowBatch` รวมแถวก่อนส่ง, compact แยก task
+
+![spool เมื่อเน็ตหลุด](../how_it_work/images/04-offline-spool.png)
+
+**ภาพที่ 3.3** การทำงานเมื่อเน็ตหลุด — งานใหม่ถูกเขียนลง LittleFS `/spool` ก่อนส่งเสมอ
+ส่งไม่สำเร็จจะถอยหลัง 1·2·4·8·16·30 s งานสะสมได้ถึง `SPOOL_MAX_JOBS` 1600 งาน
+(≈6.5 MB จากพื้นที่ราว 7 MB) และแถวดิบที่เก่ากว่า 15 นาทีจะถูกยุบเป็นค่าเฉลี่ยรายนาที
+ด้วย task `spoolCompact` โดยไม่เขียนทับของเก่า
+
+> ภาพต้นฉบับ editable: [`../how_it_work/images/04-offline-spool.svg`](../how_it_work/images/04-offline-spool.svg)
 
 ---
 
@@ -346,9 +375,28 @@ flowchart TD
 - ในชุดที่มีคนอยู่แต่ AI ไม่เจอเป้าเลย `aiSessionFinish()` จะลง event
   "จับภาพ 20 วินาทีแล้วไม่พบเสื้อผ้า" และ **ไม่นับ** เป็นครั้งหยิบ
 
+![วงจร AI และการนับหยิบ](../how_it_work/images/03-pick-ai-flow.png)
+
+**ภาพที่ 4.1** วงจร AI + การนับ “หยิบ 1 ครั้ง” — HC-SR04 เจอคนในระยะ 80 ซม. เริ่มชุด
+จับภาพ 20 s (ยิง `/ai/aim` ทุก 5 s) AI คืน `x_norm` → servo หมุน `20° + x·140°`
+จบชุดโหวตป้ายที่เจอบ่อยที่สุดเป็น 1 ครั้ง แล้ว `POST /api/pick` ซึ่ง cloud กันซ้ำด้วย
+cooldown 5 s ต่อ node ก่อนบวก `wardrobe.uses` และลง event `kind=pick`
+(แถบล่างของภาพสรุปทางออกของวงจรและเหตุผลที่ต้องมี cooldown สองชั้น)
+
+> ภาพต้นฉบับ editable: [`../how_it_work/images/03-pick-ai-flow.svg`](../how_it_work/images/03-pick-ai-flow.svg)
+
 ---
 
 ## บทที่ 5 วิธีทดสอบ
+
+![ผังเครือข่ายและพอร์ต](../how_it_work/images/05-network.png)
+
+**ภาพที่ 5.1** ผังเครือข่ายที่ใช้ทดสอบ — บอร์ดทั้งสองอยู่ในวง 2.4 GHz เดียวกัน
+node ไม่ต้องมี IP (โหมด ESP-NOW) gateway ใช้ `:80` สำหรับ `/estop` `/status`
+ส่วนเครื่อง server เปิด cloud `:8000`, AI `:8001`, dashboard `:8080`
+ออกอินเทอร์เน็ตเฉพาะเครื่อง server (Google Sheets/Discord) ไม่ต้อง forward port
+
+> ภาพต้นฉบับ editable: [`../how_it_work/images/05-network.svg`](../how_it_work/images/05-network.svg)
 
 1. **ทดสอบหน่วย**: สเก็ตช์ตรวจสายใน `for_test_board/` (HC-SR04, กล้อง, I²C, รีเลย์)
 2. **ทดสอบ AI**: `POST /ai/aim` ด้วยภาพ QVGA q60 ซ้ำ n=20 วัด `ai_ms` (เซิร์ฟเวอร์)
