@@ -48,9 +48,23 @@ def child_python():
 
 
 def port_free(port):
+    """พอร์ตว่างจริงไหม
+
+    เช็คสองทาง: ไม่มีใคร listen ที่ 127.0.0.1 และ Windows ยอมให้ bind บน 0.0.0.0
+    ทางที่สองจับกรณีที่การเชื่อมต่อไม่บอกอะไร เช่นพอร์ตอยู่ในช่วงที่ Windows
+    สงวนไว้ (netsh int ipv4 show excludedportrange) ซึ่งสตาร์ตแล้วจะได้ WinError 10013
+    """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.3)
-        return s.connect_ex(("127.0.0.1", port)) != 0
+        if s.connect_ex(("127.0.0.1", port)) == 0:
+            return False
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("0.0.0.0", port))
+        except OSError:
+            return False
+    return True
 
 
 def get_json(url, timeout=3):
@@ -99,6 +113,65 @@ def kill_tree(proc):
         proc.wait(timeout=5)
     except Exception:
         proc.kill()
+
+
+def _age(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def age_text(sec):
+    """อายุข้อมูลเป็นข้อความสั้นอ่านง่าย ("?" = cloud ไม่ได้บอกอายุ)"""
+    sec = _age(sec)
+    if sec is None:
+        return "?"
+    if sec < 120:
+        return "%.0f วิ" % sec
+    if sec < 5400:
+        return "%.1f นาที" % (sec / 60)
+    if sec < 172800:
+        return "%.1f ชม." % (sec / 3600)
+    return "%.1f วัน" % (sec / 86400)
+
+
+def status_line(s):
+    """บรรทัดสถานะ: บอกอายุแถวล่าสุดของแต่ละชั้น ไม่ใช่แค่ออนไลน์/ออฟไลน์
+
+    cloud นับ "ออนไลน์" จากความสดของแถวล่าสุด (ONLINE_WINDOW_S) — การบอกอายุ
+    ตรง ๆ ทำให้เห็นทันทีว่าปัญหาคือ Wi-Fi หลุด (อายุไม่โต) หรือข้อมูลไม่ขึ้นเลย
+    """
+    nodes = s.get("nodes") or []
+    online = [n for n in nodes if n.get("online")]
+    if online:
+        node_txt = ", ".join("%s %s" % (n.get("id"), age_text(n.get("age_s")))
+                             for n in online)
+    else:
+        known = [n for n in nodes if _age(n.get("age_s")) is not None]
+        if known:
+            last = min(known, key=lambda n: _age(n.get("age_s")))
+            node_txt = "- (แถวล่าสุด %s %sก่อน)" % (last.get("id"),
+                                                  age_text(last.get("age_s")))
+        else:
+            node_txt = "- (ยังไม่มีแถวเลย)"
+
+    gw = s.get("gateway") or {}
+    if gw.get("online"):
+        gw_txt = "online (%s)" % age_text(gw.get("age_s"))
+    elif _age(gw.get("age_s")) is not None:
+        gw_txt = "offline (แถวล่าสุด %sก่อน)" % age_text(gw.get("age_s"))
+    else:
+        gw_txt = "offline (ยังไม่มีแถวเลย)"
+
+    return "%s | node: %s | gateway: %s | แถว: %d | เหตุการณ์: %d" % (
+        time.strftime("%H:%M:%S"), node_txt, gw_txt,
+        len(s.get("rows") or []), len(s.get("events") or []))
+
+
+def cloud_error(s):
+    """ข้อความ error ฝั่งเก็บข้อมูลของ cloud ('' = ไม่มีปัญหา)"""
+    return str((s.get("cloud") or {}).get("error") or "")
 
 
 def tail(path, lines=8):
@@ -183,6 +256,7 @@ def main():
             " หรือครบ %.1f นาที" % a.minutes if a.minutes else ""))
 
         started = time.time()
+        last_cloud_error = ""
         while True:
             time.sleep(5)
             for name, proc in procs:
@@ -202,11 +276,13 @@ def main():
                 print("[!] อ่าน state จาก cloud ไม่ได้: %s" % e)
                 continue
 
-            live = [n["id"] for n in s.get("nodes", []) if n.get("online")]
-            gw = "online" if s.get("gateway", {}).get("online") else "offline"
-            print("%s | node: %s | gateway: %s | แถว: %d | เหตุการณ์: %d" % (
-                time.strftime("%H:%M:%S"), ", ".join(live) or "-", gw,
-                len(s.get("rows", [])), len(s.get("events", []))))
+            print(status_line(s))
+
+            # บอกเหตุผลฝั่ง cloud เฉพาะตอนที่เปลี่ยน เพื่อไม่ให้จอท่วมทุก 5 วินาที
+            err = cloud_error(s)
+            if err and err != last_cloud_error:
+                print("           [!] cloud: %s" % err)
+            last_cloud_error = err
     except KeyboardInterrupt:
         print("\nกด Ctrl+C — ปิดทั้งหมด")
         return 0

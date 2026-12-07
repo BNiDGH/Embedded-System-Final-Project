@@ -87,7 +87,30 @@ static bool fanOn = false;
 #if !FAN_ON_NODE
 static uint32_t fanSince = 0;
 #endif
-static char fanReason[96] = "-";
+static char fanReason[128] = "-";
+
+/*
+ * ตัดไบต์ท้ายที่เป็นอักขระ UTF-8 ไม่ครบ
+ * snprintf/strncpy ที่บัฟเฟอร์สั้นตัดกลางอักขระไทยได้ ทำให้ JSON ที่ส่งขึ้น cloud
+ * มีไบต์ UTF-8 เสียทั้งก้อน -> cloud ตอบ 400 Bad Request -> งานค้างใน spool ตลอดไป
+ */
+static void cutUtf8Tail(char *s) {
+  if (!s) return;
+  size_t n = strlen(s);
+  while (n > 0) {
+    size_t start = n - 1;
+    while (start > 0 && ((unsigned char)s[start] & 0xC0) == 0x80) start--;
+    const unsigned char lead = (unsigned char)s[start];
+    size_t need = 0;
+    if ((lead & 0x80) == 0x00) need = 1;
+    else if ((lead & 0xE0) == 0xC0) need = 2;
+    else if ((lead & 0xF0) == 0xE0) need = 3;
+    else if ((lead & 0xF8) == 0xF0) need = 4;
+    if (need && n - start >= need) return;  // อักขระสุดท้ายครบแล้ว
+    s[start] = '\0';                        // ตัดอักขระที่ขาดกลางทางทิ้ง
+    n = start;
+  }
+}
 static int servoAngle = SERVO_SAFE;
 static int servoWritten = -1;
 static uint32_t gatewaySeq = 0;
@@ -125,6 +148,8 @@ static volatile int spoolJobs = 0;
 static volatile uint16_t lastNetMs = 0;    // POST ล่าสุดไป cloud (round trip)
 static volatile uint16_t lastAiRtMs = 0;   // POST ล่าสุดไป AI (round trip รวมอ่าน body)
 static volatile uint16_t lastAiMs = 0;     // เวลาประมวลผลฝั่ง AI ของเฟรมล่าสุด
+// HTTP code ของ POST ล่าสุด (<=0 = ต่อไม่ติด/ส่งไม่ได้) เพื่อดูว่าคิวติดเพราะอะไร
+static volatile int lastNetCode = 0;
 // เวลาล่าสุดที่ cloud ตอบสำเร็จ (ใช้ตัดสินว่ายังเก็บแถวดิบได้อยู่ไหม)
 static volatile uint32_t lastCloudOkMs = 0;
 
@@ -184,18 +209,31 @@ static uint32_t pushCloud(const char *path, const String &json, char tag = 'j') 
 }
 
 // คืนชื่อไฟล์ของงานเก่าสุดพร้อม path/body (ยังไม่ลบ)
+// ไฟล์ที่เปิดไม่ได้หรือว่าง (ไฟดับ/reset ตอนเขียน) จะถูกทิ้งแล้วข้ามไปไฟล์ถัดไป
+// ไม่ทำแบบนั้นหัวคิวจะค้างที่ไฟล์เสียไฟล์เดียว แล้ว task net เข้าใจว่า "ไม่มีงาน" ตลอดไป
 static bool spoolPeek(String &name, String &path, String &body) {
   if (xSemaphoreTake(spoolMux, pdMS_TO_TICKS(200)) != pdTRUE) return false;
   bool found = false;
-  name = spoolOldestLocked();
-  if (name.length()) {
+  for (int guard = 0; guard < 64; guard++) {
+    name = spoolOldestLocked();
+    if (!name.length()) break;
+    path = "";
+    body = "";
     File f = LittleFS.open(name, "r");
+    bool bad = !f;
     if (f) {
       path = f.readStringUntil('\n');
       body = f.readString();
       f.close();
-      found = path.length() > 0;
+      bad = path.length() == 0;
     }
+    if (bad) {
+      Serial.printf("[spool] ทิ้งงานเสีย %s\n", name.c_str());
+      if (LittleFS.remove(name) && spoolJobs > 0) spoolJobs--;
+      continue;
+    }
+    found = true;
+    break;
   }
   xSemaphoreGive(spoolMux);
   path.trim();
@@ -211,7 +249,7 @@ static void spoolDelete(const String &name) {
 
 // ---------------------------------------------------------------- network
 
-static bool postJson(const String &url, const String &body) {
+static bool postJson(const String &url, const String &body, int *statusOut = nullptr) {
   if (WiFi.status() != WL_CONNECTED) return false;
   HTTPClient http;
   http.setTimeout(HTTP_TIMEOUT_MS);
@@ -227,6 +265,8 @@ static bool postJson(const String &url, const String &body) {
   int code = http.POST(body);
   const uint32_t dt = millis() - t0;
   http.end();
+  lastNetCode = code;
+  if (statusOut) *statusOut = code;
   if (code >= 200 && code < 300) {
     lastNetMs = (uint16_t)(dt > 60000 ? 60000 : dt);
     return true;
@@ -559,10 +599,14 @@ static void spoolCompactTick() {
 
 static void postEvent(const char *kind, const String &text) {
   // ข้อความภาษาไทยยาวได้ถึง ~200 ไบต์ (ชื่อเสื้อผ้า 60 ไบต์ + คำอธิบาย) จึงใช้ 512
+  char safe[256];
+  strncpy(safe, text.c_str(), sizeof(safe) - 1);
+  safe[sizeof(safe) - 1] = '\0';
+  cutUtf8Tail(safe);  // ต้นทางอาจตัดกลางอักขระไทยมาแล้ว
   StaticJsonDocument<512> d;
   d["node_id"] = GATEWAY_ID;
   d["kind"] = kind;
-  d["text"] = text;
+  d["text"] = safe;
   double ts = epochNow();
   if (ts > 0) d["ts"] = ts;
   pushCloud("/cloud/events", jsonOf(d));
@@ -600,6 +644,7 @@ static bool ensureWifi(uint32_t budgetMs = 12000) {
 static void setFan(bool on, const char *reason) {
   strncpy(fanReason, reason, sizeof(fanReason) - 1);
   fanReason[sizeof(fanReason) - 1] = '\0';
+  cutUtf8Tail(fanReason);
   if (on == fanOn) return;
 
   fanOn = on;
@@ -660,7 +705,7 @@ static void fanMirrorUpdate(const FanStatePacket &f) {
   const bool wasOn = fanOn;
   fanOn = f.on != 0;
 
-  char reason[64];
+  char reason[128];
   switch (f.reason) {
     case FAN_REASON_HUM_HIGH:
       snprintf(reason, sizeof(reason), "ความชื้น %.0f%% ถึงเกณฑ์เปิด (ก๊าซ %.0f)", f.hum, f.gas);
@@ -685,11 +730,13 @@ static void fanMirrorUpdate(const FanStatePacket &f) {
       break;
   }
 
+  cutUtf8Tail(reason);
   strncpy(fanReason, reason, sizeof(fanReason) - 1);
   fanReason[sizeof(fanReason) - 1] = '\0';
+  cutUtf8Tail(fanReason);
   if (fanOn == wasOn) return;
 
-  char text[160];
+  char text[192];
   snprintf(text, sizeof(text), "พัดลม%s: %s", fanOn ? "เปิด" : "ปิด", reason);
   postEvent("fan", text);
   Serial.printf("[fan] %s (จาก node %s)\n", text, f.node_id);
@@ -747,7 +794,11 @@ static bool readDistanceCm(float &cm) {
 // จุดที่เคยพลาด: ต้องเปิด XCLK เอง 10 MHz ก่อน esp_camera_init() ไดรเวอร์เริ่ม
 // นาฬิกาเองเร็วเกินไปจน SCCB หาเซนเซอร์ไม่เจอ (0x105 / 0x106)
 #define CAM_XCLK_LEDC_CHANNEL 2  // ห้ามใช้ channel 0: ESP32Servo จองให้ servo
-static bool cameraBegin() {
+
+// ความละเอียดปัจจุบัน: เริ่มที่ QVGA แล้วลดเองถ้าจัดหน่วยความจำ encode ไม่พอ
+static framesize_t camFrameSize = FRAMESIZE_QVGA;
+
+static bool cameraStart(framesize_t fs) {
   ledcSetup(CAM_XCLK_LEDC_CHANNEL, 10000000, 1);
   ledcAttachPin(CAM_PIN_XCLK, CAM_XCLK_LEDC_CHANNEL);
   ledcWrite(CAM_XCLK_LEDC_CHANNEL, 1);
@@ -775,10 +826,14 @@ static bool cameraBegin() {
   cfg.pin_pclk = CAM_PIN_PCLK;
   cfg.xclk_freq_hz = 10000000;
   cfg.pixel_format = PIXFORMAT_RGB565;  // OV7670 ไม่มี JPEG encoder ในตัว
-  cfg.frame_size = FRAMESIZE_QVGA;
+  cfg.frame_size = fs;
   cfg.jpeg_quality = 12;
   cfg.fb_count = 1;
-  cfg.fb_location = CAMERA_FB_IN_DRAM;  // กล่องที่ทดสอบผ่านไม่ใช้ PSRAM
+#if defined(BOARD_HAS_PSRAM)
+  cfg.fb_location = CAMERA_FB_IN_PSRAM;  // มี PSRAM ก็ย้าย framebuffer ไปนั่นเพื่อเหลือ DRAM
+#else
+  cfg.fb_location = CAMERA_FB_IN_DRAM;   // กล่องที่ทดสอบผ่านไม่ใช้ PSRAM
+#endif
   cfg.grab_mode = CAMERA_GRAB_LATEST;
 
   esp_err_t err = esp_camera_init(&cfg);
@@ -796,6 +851,52 @@ static bool cameraBegin() {
   return true;
 }
 
+static bool cameraBegin() { return cameraStart(camFrameSize); }
+
+/*
+ * frame2jpg() จองบัฟเฟอร์ภาพ JPEG ขนาด ~ (width x height x 2) + 3100 ไบต์
+ * QVGA RGB565 = 153 KB (framebuffer) + 157 KB (บัฟเฟอร์ JPEG) = 310 KB
+ * ซึ่งเกิน DRAM ที่เหลือหลัง WiFi/HTTP/LittleFS -> "to_jpg: JPG buffer malloc failed"
+ * QQVGA = 38 KB + 41 KB = 79 KB จึงผ่าน
+ * ลดครั้งเดียวต่อการบูต (ไม่กระพริบไปมา) แล้วเริ่มกล้องใหม่ที่ความละเอียดต่ำลง
+ */
+static void cameraDowngrade() {
+  if (camFrameSize <= FRAMESIZE_QQVGA) return;
+  esp_camera_deinit();
+  camFrameSize = FRAMESIZE_QQVGA;
+  cameraReady = cameraStart(camFrameSize);
+  Serial.printf("[cam] ลดความละเอียดเป็น QQVGA (DRAM ไม่พอ encode JPEG) ready=%d\n",
+                (int)cameraReady);
+}
+
+/*
+ * frame2jpg() ของ esp32-camera จองบัฟเฟอร์ JPEG แบบเหมารวม 128 KB ทุกครั้ง
+ * (fmt2jpg: int jpg_buf_len = 128*1024) ซึ่งไม่เหลือที่ใน DRAM หลัง WiFi/HTTP
+ * -> "E to_jpg: JPG buffer malloc failed" แม้จะลดความละเอียดลงแล้วก็ตาม
+ * ทางออก: ใช้ frame2jpg_cb() ที่เขียน JPEG ออกมาเป็นตอน ๆ ลงบัฟเฟอร์ที่เราจองเอง
+ */
+#define CAM_JPEG_MAX (48 * 1024)  // QVGA Q60 ปกติ 10-25 KB
+
+struct JpgSink {
+  uint8_t *buf;
+  size_t cap;
+  size_t len;
+  bool overflow;
+};
+
+static size_t jpgSinkCb(void *arg, size_t index, const void *data, size_t len) {
+  (void)index;
+  JpgSink *s = (JpgSink *)arg;
+  if (!data || len == 0) return 0;  // สิ้นสุดภาพ
+  if (s->len + len > s->cap) {
+    s->overflow = true;
+    return 0;
+  }
+  memcpy(s->buf + s->len, data, len);
+  s->len += len;
+  return len;
+}
+
 // จับภาพแล้วแปลงเป็น JPEG base64 (OV7670 ให้ RGB565 เราจึง encode เอง)
 static String captureBase64Jpeg() {
   if (!cameraReady) return "";
@@ -809,10 +910,20 @@ static String captureBase64Jpeg() {
   if (fb->format == PIXFORMAT_JPEG) {
     jpg = fb->buf;
     jpgLen = fb->len;
-  } else if (!frame2jpg(fb, AI_JPEG_QUALITY, &jpg, &jpgLen)) {
-    esp_camera_fb_return(fb);
-    return "";
   } else {
+    JpgSink sink = {(uint8_t *)malloc(CAM_JPEG_MAX), CAM_JPEG_MAX, 0, false};
+    const bool ok = sink.buf && frame2jpg_cb(fb, AI_JPEG_QUALITY, jpgSinkCb, &sink) &&
+                    !sink.overflow && sink.len > 0;
+    if (!ok) {
+      Serial.printf("[cam] encode JPEG ไม่สำเร็จ (malloc=%d overflow=%d) — ลดความละเอียด\n",
+                    (int)(sink.buf != nullptr), (int)sink.overflow);
+      if (sink.buf) free(sink.buf);
+      esp_camera_fb_return(fb);
+      cameraDowngrade();
+      return "";
+    }
+    jpg = sink.buf;
+    jpgLen = sink.len;
     ownJpg = true;
   }
 
@@ -823,13 +934,18 @@ static String captureBase64Jpeg() {
   // (mbedtls_base64_encode เติม '\0' ให้เมื่อ olen เผื่อไว้ 1 ไบต์)
   char *buf = (char *)malloc(b64Len + 1);
   String out;
-  if (buf) {
-    size_t written = 0;
-    int rc = mbedtls_base64_encode((unsigned char *)buf, b64Len + 1,
-                                   &written, jpg, jpgLen);
-    if (rc == 0) out = String(buf);
-    free(buf);
+  if (!buf) {
+    // base64 ไม่มีที่พอ: ลดความละเอียดเพื่อรอบหน้า
+    if (ownJpg) free(jpg);
+    esp_camera_fb_return(fb);
+    cameraDowngrade();
+    return "";
   }
+  size_t written = 0;
+  int rc = mbedtls_base64_encode((unsigned char *)buf, b64Len + 1,
+                                 &written, jpg, jpgLen);
+  if (rc == 0) out = String(buf);
+  free(buf);
 
   if (ownJpg) free(jpg);
   esp_camera_fb_return(fb);
@@ -1271,7 +1387,16 @@ static void taskNet(void *) {
     bool empty = !spoolPeek(name, path, body);
     bool failed = false;
     while (!empty) {
-      if (!postJson(String(CLOUD_URL) + path, body)) {  // ยังไม่ขึ้น เก็บไว้ก่อน
+      int code = 0;
+      if (!postJson(String(CLOUD_URL) + path, body, &code)) {  // ยังไม่ขึ้น เก็บไว้ก่อน
+        if (code >= 400 && code < 500) {
+          // cloud ปฏิเสธคำขอ (JSON เสีย/token ผิด): ลองใหม่กี่ครั้งก็ไม่ผ่าน
+          // ทิ้งงานนี้แล้วไปงานถัดไป ไม่งั้นคิวทั้งก้อนค้างอยู่ที่ไฟล์แรกตลอดไป
+          Serial.printf("[net] cloud ปฏิเสธ HTTP %d — ทิ้งงานเสีย %s\n", code, name.c_str());
+          spoolDelete(name);
+          empty = !spoolPeek(name, path, body);
+          continue;
+        }
         failed = true;
         break;
       }
@@ -1363,6 +1488,75 @@ static void handleStatus() {
   d["ai_ms"] = lastAiMs;         // สำหรับตารางวัดผล: เวลาประมวลผลฝั่ง AI
   d["wifi_rssi"] = WiFi.RSSI();
   d["wifi_channel"] = WiFi.channel();
+  d["up_ms"] = millis();         // ใช้ดูว่าบอร์ดรีบูตหรือไม่
+  d["net_code"] = lastNetCode;   // HTTP code ของ POST ล่าสุด
+  d["dist_cm"] = roundf(lastDistCm * 10) / 10.0f;  // ระยะจาก HC-SR04 ล่าสุด
+  d["person"] = personPresent;                     // ตอนนี้มีคนในระยะหรือไม่
+  String s;
+  serializeJson(d, s);
+  web.send(200, "application/json", s);
+}
+
+// ทดสอบกล้องหนึ่งเฟรม: บอกความยาว JPEG/base64 โดยไม่ส่งขึ้น AI
+// (ใช้ตรวจว่า frame2jpg() จัดหน่วยความจำได้หรือไม่ — "JPG buffer malloc failed")
+static void handleCam() {
+  StaticJsonDocument<256> d;
+#if WEARWISE_CAMERA
+  const uint32_t t0 = millis();
+  String b64 = captureBase64Jpeg();
+  d["ok"] = b64.length() > 0;
+  d["b64_len"] = (int)b64.length();
+  d["frame_size"] = (int)camFrameSize;  // 3 = QVGA, 1 = QQVGA
+  d["camera_ready"] = cameraReady;
+  d["ms"] = millis() - t0;
+#else
+  d["ok"] = false;
+  d["error"] = "WEARWISE_CAMERA=0";
+#endif
+  String s;
+  serializeJson(d, s);
+  web.send(200, "application/json", s);
+}
+
+// ดูว่าหัวคิว spool เป็นงานอะไร/อ่านได้ไหม (ใช้วินิจฉัยคิวที่ไม่ขยับ)
+static void handleSpool() {
+  String name, path, body;
+  const bool readable = spoolPeek(name, path, body);
+  StaticJsonDocument<384> d;
+  d["queued"] = spoolJobs;
+  d["readable"] = readable;
+  d["name"] = name;
+  d["path"] = path;
+  d["body_len"] = (int)body.length();
+  d["net_code"] = lastNetCode;
+  String s;
+  serializeJson(d, s);
+  web.send(200, "application/json", s);
+}
+
+// ล้างคิว spool ทั้งหมด: ใช้เมื่อไฟล์เก่าเสียจนคิวเดินต่อไม่ได้
+static void handleSpoolClear() {
+  int removed = 0;
+  if (xSemaphoreTake(spoolMux, pdMS_TO_TICKS(1000)) == pdTRUE) {
+    File dir = LittleFS.open("/spool");
+    if (dir) {
+      File f = dir.openNextFile();
+      while (f) {
+        String n = f.name();
+        f.close();
+        if (!n.startsWith("/")) n = "/spool/" + n;
+        if (LittleFS.remove(n)) removed++;
+        f = dir.openNextFile();
+      }
+      dir.close();
+    }
+    spoolJobs = 0;
+    spoolCounter = 0;
+    xSemaphoreGive(spoolMux);
+  }
+  StaticJsonDocument<128> d;
+  d["ok"] = true;
+  d["removed"] = removed;
   String s;
   serializeJson(d, s);
   web.send(200, "application/json", s);
@@ -1484,6 +1678,9 @@ void setup() {
 
   web.on("/estop", HTTP_POST, handleEstop);
   web.on("/status", HTTP_GET, handleStatus);
+  web.on("/spool", HTTP_GET, handleSpool);
+  web.on("/spool/clear", HTTP_POST, handleSpoolClear);
+  web.on("/cam", HTTP_GET, handleCam);
   web.begin();
 
   xTaskCreatePinnedToCore(taskEspNowRx, "espnow_rx", 4096, nullptr, 4, nullptr, 0);
