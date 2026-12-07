@@ -11,8 +11,10 @@ pip install -r requirements.txt                # fastapi, opencv, numpy
 uvicorn app:app --host 0.0.0.0 --port 8001
 ```
 
-ค่าเริ่มต้นใช้ **OpenCV HOG + SVM people detector** (โมเดลจริงที่มากับ OpenCV
-ไม่ต้องโหลดอะไรเพิ่ม) และใช้กฎสีจำแนกชนิดผ้า
+ค่าเริ่มต้น `AI_BACKEND=auto` / `AI_CLASSIFIER=auto` จะเลือกตามของที่ติดตั้งไว้:
+มี `ultralytics` → **YOLOv8** ตรวจจับคน · มี `torch`+`torchvision` → **MobileNetV3 (ImageNet)**
+จำแนกชนิดผ้า. ถ้าไม่ได้ติดตั้งอะไรเลย จะตกไปใช้ **OpenCV HOG + SVM** (โมเดลจริงที่มากับ
+OpenCV ไม่ต้องโหลดอะไรเพิ่ม) และกฎสี HSV แทน — ดูของจริงที่ใช้อยู่ที่ `/health`
 
 ถ้าต้องการความแม่นขึ้น เลือกติดตั้งเพิ่ม (ไม่บังคับ)
 
