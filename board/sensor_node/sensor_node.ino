@@ -188,7 +188,7 @@ static void fillPacket(SensorPacket &p) {
 #endif
 }
 
-// ------------------------------------------------ พัดลม (MOS ที่ GPIO 25)
+// ------------------------------------------------ พัดลม (รีเลย์ KY-019 ที่ GPIO 25)
 
 /*
  * เวอร์ชัน 2: node ตัดสินพัดลมเอง เพราะค่าที่ใช้ตัดสิน (DHT22 / MQ-135)
@@ -492,7 +492,7 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.printf("\n[%s] WearWise sensor node (DHT22, MQ-135, BH1750) fan=%s\n", NODE_ID,
-                FAN_ON_NODE ? "node GPIO25 (MOS)" : "gateway (GPIO47)");
+                FAN_ON_NODE ? "node GPIO25 (relay KY-019)" : "gateway (GPIO47)");
   Serial.printf("[node] NODE_UPLOAD=%d (%s)\n", NODE_UPLOAD,
                 NODE_UPLOAD == 0 ? "ESP-NOW เท่านั้น" :
                 NODE_UPLOAD == 1 ? "WiFi + ESP-NOW ผ่าน gateway" : "WiFi -> cloud ตรง");

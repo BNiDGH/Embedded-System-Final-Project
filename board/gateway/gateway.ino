@@ -3,7 +3,7 @@
  *
  * มี 2 เวอร์ชัน เลือกด้วย FAN_ON_NODE ใน config.h (ต้องตรงกับ sensor_node/config.h)
  *   FAN_ON_NODE 0 (เดิม)  gateway ตัดสินพัดลมเองและขับรีเลย์ GPIO 47
- *   FAN_ON_NODE 1         node ตัดสินและขับพัดลมเอง (MOS GPIO 25) — gateway รับแค่สถานะ
+ *   FAN_ON_NODE 1         node ตัดสินและขับพัดลมเอง (รีเลย์ KY-019 ที่ GPIO 25) — gateway รับแค่สถานะ
  *
  * ทำ 4 อย่างตามโจทย์
  *   1. รับ ESP-NOW จาก node แล้วตอบ ack (task espnow_rx)
@@ -1441,7 +1441,7 @@ void setup() {
   Serial.begin(115200);
   delay(200);
   Serial.printf("\n[%s] WearWise gateway (HC-SR04, OV7670, servo) fan=%s\n", GATEWAY_ID,
-                FAN_ON_NODE ? "node GPIO25 (MOS)" : "gateway GPIO47 (relay)");
+                FAN_ON_NODE ? "node GPIO25 (relay KY-019)" : "gateway GPIO47 (relay)");
 
   pinMode(STATUS_LED_PIN, OUTPUT);
   digitalWrite(STATUS_LED_PIN, LOW);
