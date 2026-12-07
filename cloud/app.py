@@ -137,6 +137,11 @@ def pick(p: Pick, x_auth_token: Optional[str] = Header(default=None)):
                 "ON CONFLICT(node_id) DO UPDATE SET ts = excluded.ts", (p.node_id, now))
             item = con.execute("SELECT uses FROM wardrobe WHERE name = ?", (p.label,)).fetchone()
 
+    if counted:
+        # dashboard หน้า Usage นับ "ครั้งต่อหมวด" จาก events — เก็บทุกครั้งที่ถูกนับจริง
+        # text = ชื่อชุด (ตรงกับ wardrobe.name) เพื่อให้ฝั่ง dashboard แปลงเป็นหมวดได้
+        store.append_event({"node_id": p.node_id, "kind": "pick", "text": p.label})
+
     return {"ok": True, "counted": counted, "label": p.label,
             "uses": item["uses"] if item else None}
 

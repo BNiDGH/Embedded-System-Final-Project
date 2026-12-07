@@ -61,13 +61,15 @@ services:
 |---|---|---|---|
 | POST | `/cloud/rows` | gateway | ทีละแถวหรือ `{"rows":[...]}`; รับ key ย่อจากเฟิร์มแวร์ (`t`=temp, `h`=hum, `n`=node_id, ...) แล้วแปลงเป็นชื่อเต็มให้ |
 | POST | `/cloud/events` | gateway | ส่ง Discord ถ้า `kind` อยู่ใน `NOTIFY_KINDS` |
-| POST | `/api/pick` | gateway | นับครั้งหยิบ — gateway ส่ง 1 ครั้งต่อชุดจับภาพ 20 s; cloud กันซ้ำอีกชั้นด้วย `PICK_COOLDOWN_S` |
+| POST | `/api/pick` | gateway | นับครั้งหยิบ — gateway ส่ง 1 ครั้งต่อชุดจับภาพ 20 s; cloud กันซ้ำอีกชั้นด้วย `PICK_COOLDOWN_S` และบันทึก event `kind=pick` (text = ชื่อชุด) เมื่อนับจริง |
 | GET | `/api/state` | dashboard | ข้อมูลรวม + รายชื่อบอร์ด + ยอดเสื้อผ้า |
 | GET | `/api/rows-per-minute` | dashboard | จำนวนแถวดิบที่รับเข้าต่อนาที (กราฟหน้า cloud) |
 | POST | `/api/estop` | dashboard | ส่งต่อไปยัง `GATEWAY_URL/estop` |
 | POST | `/api/reset` | dashboard | ล้างยอด; โหมด SQLite ล้างแถวด้วย |
 
-ทุก endpoint ที่รับข้อมูล (ยกเว้น state) ตรวจ `X-Auth-Token` ถ้าตั้ง `INGEST_TOKEN`
+`POST /cloud/rows`, `POST /cloud/events` และ `POST /api/pick` ตรวจ `X-Auth-Token` เมื่อตั้ง
+`INGEST_TOKEN` — ส่วน `GET /api/state`, `GET /api/rows-per-minute`, `POST /api/estop`
+และ `POST /api/reset` ไม่ตรวจ token (ออกแบบให้ใช้ในวง LAN เท่านั้น)
 
 ## จำนวนครั้งที่หยิบ
 
