@@ -27,6 +27,10 @@ def env(key, default=None):
     return default if v is None or v == "" else v
 
 
+# โหนดหลักที่ dashboard ใช้เป็นตัวหลักบนหน้า Overview/Sensors
+# (NA709 = DHT22 + MQ-135 + BH1750)
+PRIMARY_NODE = env("PRIMARY_NODE", "NA709")
+
 CLOUD_URL = env("CLOUD_URL", "http://127.0.0.1:8000")
 AI_URL = env("AI_URL", "http://127.0.0.1:8001")
 

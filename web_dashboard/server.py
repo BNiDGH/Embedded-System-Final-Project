@@ -77,6 +77,20 @@ ALERT_KINDS = {"estop", "gas", "humidity"}
 SENSOR_FIELDS = {"temperature": "temp", "humidity": "hum", "light": "lux",
                  "gas_raw": "gas", "distance": "dist_cm"}
 
+# ค่าล่าสุดที่เคยเห็นของแต่ละโหนด เก็บไว้ในโปรเซสนี้: เมื่อเซนเซอร์หยุดส่ง หรือ
+# แถวใหม่ไม่มีช่องนั้น dashboard จะยังแสดงค่าที่เคยอ่านได้ ไม่กลับไปขึ้น "—"
+# (โครงสร้าง: node_id -> {"values": {...}, "timestamp": ISO})
+LAST_SEEN = {}
+
+
+def _values(row):
+    """แถวดิบ -> ค่าตามสัญญา dashboard ; ช่องที่ไม่มีค่า ("" หรือ None) เป็น None"""
+    out = {}
+    for key, src in SENSOR_FIELDS.items():
+        v = (row or {}).get(src)
+        out[key] = None if v in ("", None) else v
+    return out
+
 
 def _iso(ts):
     """epoch วินาที -> ISO 8601 (UI ใช้ Date.parse) ; ค่าเสียหายคืน None"""
@@ -114,21 +128,60 @@ def summary():
                "timestamp": _iso(e.get("ts"))}
               for i, e in enumerate(cloud_events)]
 
-    # แถวดิบ -> การอ่านเซนเซอร์ (gateway ไม่มีค่า temp/hum/gas/lux จึงเป็น None)
+    # ประวัติเซนเซอร์: cloud ส่งแถวใหม่สุดก่อน
+    # (gateway ไม่มีค่า temp/hum/gas/lux ช่องนั้นจึงเป็น None)
     sensors = []
     for r in st.get("rows") or []:
         row = {"node_id": r.get("node_id"), "timestamp": _iso(r.get("ts"))}
-        for out, src in SENSOR_FIELDS.items():
-            # cloud ส่งช่องที่ไม่มีค่าเป็น "" — ให้ UI แสดง — แทน " cm"
-            v = r.get(src)
-            row[out] = None if v in ("", None) else v
+        row.update(_values(r))
         sensors.append(row)
+
+    # เรียนรู้ค่าจากประวัติด้วย (ใหม่สุดก่อน): ถ้าโหนดหลุดออกจากหน้าต่างแถวล่าสุดไปแล้ว
+    # ก็ยังมีค่าล่าสุดที่เคยเจอให้แสดง
+    for row in sensors:
+        nid = row.get("node_id")
+        if not nid:
+            continue
+        snap = LAST_SEEN.setdefault(nid, {"values": {}, "timestamp": None})
+        for key in SENSOR_FIELDS:
+            if row[key] is not None and key not in snap["values"]:
+                snap["values"][key] = row[key]
+        if snap["timestamp"] is None:
+            snap["timestamp"] = row["timestamp"]
+
+    # ค่าล่าสุดต่อโหนด: เติมทุกช่องด้วยค่าที่เคยอ่านได้ล่าสุด แล้วค้างไว้จนมีค่าใหม่
+    nodes = []
+    for n in st.get("nodes") or []:
+        nid = n.get("id")
+        if not nid:
+            continue
+        snap = LAST_SEEN.setdefault(nid, {"values": {}, "timestamp": None})
+        for key, value in _values(n.get("last")).items():
+            if value is not None:
+                snap["values"][key] = value
+        ts = _iso((n.get("last") or {}).get("ts"))
+        if ts:
+            snap["timestamp"] = ts
+        nodes.append({
+            "id": nid,
+            "role": n.get("role"),
+            "sensors": n.get("sensors") or [],
+            "values": {key: snap["values"].get(key) for key in SENSOR_FIELDS},
+            "online": bool(n.get("online")),
+            "age_s": n.get("age_s"),
+            "timestamp": snap["timestamp"],
+            # stale = ขาดการติดต่อ ค่าที่เห็นจึงเป็นค่าเดิมจากการอ่านครั้งก่อน
+            "stale": not bool(n.get("online")),
+        })
+    # โหนดหลัก (NA709) มาก่อนเสมอ
+    nodes.sort(key=lambda n: (n["id"] != config.PRIMARY_NODE, n["id"]))
 
     alerts = [{"message": e.get("text") or EVENT_KINDS.get(str(e.get("kind")), "—"),
                "timestamp": _iso(e.get("ts"))}
               for e in cloud_events if str(e.get("kind")) in ALERT_KINDS]
 
     return {"ok": True, "items": items, "events": events, "sensors": sensors,
+            "nodes": nodes, "primary": config.PRIMARY_NODE,
             "alerts": alerts, "latency_ms": st.get("latency_ms"),
             "cloud": (st.get("cloud") or {}).get("backend")}
 
