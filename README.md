@@ -20,7 +20,8 @@ board/            เฟิร์มแวร์ ESP32
 
 for_test_board/   สเก็ตช์ตรวจสาย + เช็กลิสต์ (ไม่ใช่เฟิร์มแวร์)
 for_test_ai/      สคริปต์ทดสอบ AI ด้วยเว็บแคม
-report/           ร่างรายงาน + ตารางผลวัดจริง (measure_report.py)
+report/           เล่มรายงาน (docx/pdf) + ใบตรวจสาย + ตารางผลวัดจริง
+docs/             ต้นฉบับรายงาน (markdown/รูป/ผัง) + สคริปต์สร้างเล่ม
 ```
 
 ## เอกสาร 1 ไฟล์ต่อ 1 ชั้น
@@ -33,7 +34,8 @@ report/           ร่างรายงาน + ตารางผลวั�
 | `web_dashboard/` | [`web_dashboard/README.md`](web_dashboard/README.md) | หน้าเว็บ, proxy, E-stop, ช่วงเวลา polling |
 | `for_test_board/` | [`for_test_board/README.md`](for_test_board/README.md) | วิธี build/รันสเก็ตช์ตรวจสาย + เช็กลิสต์ก่อนปิดกล่อง |
 | `for_test_ai/` | [`for_test_ai/README.md`](for_test_ai/README.md) | ทดสอบ `/ai/aim` ด้วยเว็บแคม |
-| `report/` | [`report/README.md`](report/README.md) | ร่างรายงาน (`draft.md`) + ตารางผลวัดจริง (`measurements.md`) |
+| `report/` | `report/README.md` (เก็บในเครื่อง ไม่ได้ขึ้น git) | เล่มรายงาน `.docx`/`.pdf`, ใบตรวจสาย, ตารางผลวัดจริง |
+| `docs/` | `docs/report.md` (เก็บในเครื่อง ไม่ได้ขึ้น git) | ต้นฉบับเล่ม + รูป/ผัง + สคริปต์ `md_to_docx.py`, `docx_to_pdf.py` |
 
 ภาพรวมของแต่ละชั้น
 
