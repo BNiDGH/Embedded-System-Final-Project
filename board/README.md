@@ -14,8 +14,7 @@
 18650 (protected) ──► MT3608 (VIN) ──► 5.0V rail ──┬─ KY-019 `+` + คอยล์
                     ตั้ง VOUT = 5.0V               ├─ พัดลม 5V (สายแดง)
                                                    ├─ MQ-135 VCC (node)
-                                                   ├─ HC-SR04 VCC (gateway)
-                                                   └─ servo V+ (ถ้าติดตั้ง)
+                                                   └─ HC-SR04 VCC (gateway)
         GND ร่วมทุกจุด: MT3608 VOUT− = ESP32 GND = รีเลย์ `−`/COM = GND เซนเซอร์
 ```
 
@@ -41,7 +40,7 @@
 | 14 | R 10 kΩ | — | 4 (+1) | ทั้งสอง | divider ECHO, divider AO, pull-up DHT22 (ถ้าเซนเซอร์เปล่า) |
 | 15 | R 220–330 Ω | — | 2 | ทั้งสอง | อนุกรม LED |
 | 16 | LED 5 mm | — | 2 | ทั้งสอง | สถานะ (node ใช้ LED บนบอร์ดก็ได้) |
-| 17 | Servo SG90/MG90S (ไม่บังคับ) | — | 0–1 | gateway | หมุนกล้องตาม `x_norm` (ถ้าไม่มี ปล่อย GPIO 40 ว่าง) |
+| 17 | ~~Servo SG90/MG90S~~ **ไม่ใช้ในชุดที่ส่ง** | — | 0 | gateway | กล้องยึดนิ่ง — GPIO 40 ปล่อยว่าง (โค้ดยังรองรับ) |
 | 18 | C 470–1000 µF (ไม่บังคับ) | — | 1 | 5V rail | กันไฟตกตอนพัดลมออกตัว |
 
 > ไม่มีในชุด: ปุ่ม E-stop ทางกายภาพ (ใช้ปุ่มบน dashboard / `POST /estop`),
@@ -76,7 +75,7 @@
 | TRIG | **GPIO 14** |
 | ECHO | **R1 10k → GPIO 21**, R2 10k → GND (แรงดันเข้าขา ≈ 2.5V) |
 
-### 2.3 Servo (ถ้าติดตั้ง — ไม่บังคับ)
+### 2.3 Servo — ไม่มีในชุดที่ส่ง (โค้ดยังรองรับ)
 
 | สาย | ต่อไปที่ |
 |---|---|
@@ -84,7 +83,7 @@
 | V+ | **5V rail** (ห้ามใช้ 3V3 ของบอร์ด) |
 | GND | GND ร่วม |
 
-ถ้าไม่มี servo: ไม่ต้องต่ออะไร ปล่อย GPIO 40 ว่าง (โค้ดยังรันได้ `servo.write` ไม่มีผล)
+ชุดที่ส่งไม่มี servo: ไม่ต้องต่ออะไร ปล่อย GPIO 40 ว่าง (โค้ดยังรันได้ `servo.write` ไม่มีผล)
 
 ### 2.4 LED สถานะ
 
@@ -102,7 +101,7 @@ GPIO 2 ผ่าน R 220–330 Ω ไป GND
 |---|---|
 | OV7670 | 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18 |
 | HC-SR04 TRIG / ECHO | 14 / 21 (ผ่าน divider) |
-| Servo (ถ้ามี) | 40 |
+| (ว่าง — ไม่ใช้ servo) | 40 |
 | LED สถานะ | 2 |
 | RGB ตรึง LOW หลัง `esp_camera_init` | 38, 48 |
 | รีเลย์พัดลม (เฉพาะโหมด `FAN_ON_NODE 0`, ไม่ใช้ในชุดนี้) | 47 |
@@ -222,7 +221,7 @@ LED สถานะ (GPIO 2) กระพริบสลับทุก 1 วิ
 | ESP32 node | ~120–240 mA |
 
 รวม peak ราว **0.8–1.2 A ที่ 5V** → MT3608 (จ่ายได้ ~2A) รับได้ แต่ควรใช้พัดลมเล็ก
-และอย่าต่อ servo หนักพร้อมกัน ถ้าใช้ servo ให้จ่ายแยกหรือเพิ่ม C ที่ราง
+และอย่าต่อโหลดก้อนใหญ่เพิ่มบนรางเดียวกัน
 
 ### 4.3 กฎความปลอดภัยของไฟ
 
@@ -251,7 +250,7 @@ LED สถานะ (GPIO 2) กระพริบสลับทุก 1 วิ
 | HC-SR04 | TRIG | GPIO 14 |
 | HC-SR04 | ECHO | R1 10k → GPIO 21, R2 10k → GND |
 | LED | + / − | R 330 → GPIO 2 / GND |
-| Servo (ถ้ามี) | V+, GND, Signal | 5V rail, GND, GPIO 40 |
+| (ว่าง) | — | GPIO 40 ไม่ได้ต่ออะไร |
 
 ### Sensor node NA709
 
@@ -282,7 +281,7 @@ LED สถานะ (GPIO 2) กระพริบสลับทุก 1 วิ
 | `MQ135_DIVIDER` | `sensor_node/config.h` | 2.0 (divider 10k+10k) |
 | `MQ135_R0_KOHM` | `sensor_node/config.h` | ค่าหลังคาลิเบรตในอากาศสะอาด |
 | `WEARWISE_CAMERA` | `gateway/config.h` | 1 (หรือ 0 ถ้าไม่ใช้กล้อง) |
-| `SERVO_PIN` | `gateway/config.h` | 40 (ปล่อยว่างได้ถ้าไม่มี servo) |
+| `SERVO_PIN` | `gateway/config.h` | 40 (ไม่ใช้ในชุดที่ส่ง — ปล่อยว่าง) |
 | `WIFI_SSID/PASS`, `CLOUD_URL`, `AI_URL`, `API_TOKEN` | `gateway/secrets.h` (gitignore) | คัดลอกจาก `gateway/secrets.h.example` ตามเครื่องที่รัน cloud/AI |
 | `WIFI_SSID/PASS`, `CLOUD_URL`, `API_TOKEN` | `sensor_node/secrets.h` (gitignore) | คัดลอกจาก `sensor_node/secrets.h.example` — ใช้เมื่อ `NODE_UPLOAD` ≠ 0 · node ไม่มี `AI_URL` (ไม่ยิง AI) |
 
