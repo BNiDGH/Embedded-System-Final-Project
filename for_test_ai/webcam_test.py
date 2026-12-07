@@ -18,7 +18,7 @@ import urllib.request
 
 import cv2
 
-SERVO_MIN, SERVO_MAX = 20, 160  # ตรงกับ YOLO.md ข้อ 9
+SERVO_MIN, SERVO_MAX = 20, 160  # ตรงกับ SERVO_MIN/SERVO_MAX ใน board/gateway/config.h
 
 
 def call_ai(url, token, jpeg_bytes, node_id):

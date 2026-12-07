@@ -1,16 +1,17 @@
 /*
- * board/check_node/check_node.ino
+ * for_test_board/check_node/check_node.ino
  * สเก็ตช์ "ตรวจการต่อสาย" ของ sensor node NA709 (ESP32) — ไม่ใช่เฟิร์มแวร์ทำงานจริง
  *
+ *   cd for_test_board                              (คำสั่ง .ini หาไฟล์จากโฟลเดอร์ปัจจุบัน)
  *   pio run -c pio-check-node.ini -t upload
- *   pio device monitor -b 115200                   (รันใน board/; ไม่มี option -c)
+ *   pio device monitor -b 115200                   (ไม่มี option -c)
  *
  * ตรวจ: DHT22, BH1750 (สแกน I2C ด้วย), MQ-135 (ทั้งค่า ADC และแรงดันที่ AO),
  *       ชุดขับพัดลม (รีเลย์, S = GPIO 25), LED สถานะ, ESP-NOW + ack จาก gateway
  *       และขาซ้ำใน config.h
  *
  * ชุดทดลองนี้ชุดพัดลมย้ายจาก gateway มาอยู่บอร์ด node (GPIO 25) และ gateway
- * ไม่มี servo แล้ว — ดู PINMAP_TRIAL.md
+ * ไม่มี servo แล้ว — ดู ../board/README.md
  *
  * หมายเหตุ: สเก็ตช์นี้อ่าน MQ-135 ทันทีโดยไม่รอ warmup 180 วินาที
  *           ค่า ppm ที่ได้จึงใช้ดูว่ามีสัญญาณเท่านั้น ยังไม่ใช่ค่าที่คาลิเบรตแล้ว
@@ -25,8 +26,8 @@
 #include <DHT.h>
 #include <BH1750.h>
 
-#include "../sensor_node/config.h"
-#include "../common/wearwise_protocol.h"
+#include "../../board/sensor_node/config.h"
+#include "../../board/common/wearwise_protocol.h"
 
 // ชุดขับพัดลม (รีเลย์ KY-019) อยู่บอร์ด node — ตรงกับเฟิร์มแวร์เวอร์ชัน 2
 // (FAN_ON_NODE 1 ใน sensor_node/config.h ใช้ FAN_PIN 25 เดียวกัน)

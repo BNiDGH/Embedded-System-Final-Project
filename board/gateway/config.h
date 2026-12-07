@@ -35,14 +35,18 @@
  *    gateway แค่รับสถานะ MSG_FANSTATE ไปรายงานขึ้น cloud
  *
  * ต้องตั้งให้ตรงกับ sensor_node/config.h ของบอร์ดคู่กัน
+ *
+ * ค่าเริ่มต้น = 1 เพราะชุดสุดท้ายใช้พัดลมผ่านรีเลย์ KY-019 บน node (GPIO 25)
+ * ถ้าเปลี่ยนกลับไปใช้รีเลย์บน gateway (GPIO 47) ให้แก้เป็น 0 ทั้งสองไฟล์
+ * (PlatformIO env ที่ตรงกัน: gateway = gateway_fan, node = node_fan)
  */
 #ifndef FAN_ON_NODE
-#define FAN_ON_NODE 0
+#define FAN_ON_NODE 1
 #endif
 
 // ---------- ขา GPIO (ESP32-S3) ----------
 // หลีกเลี่ยงขาที่กล้องใช้อยู่ (4-13, 15-18) และขาของ flash/PSRAM/USB
-// ขาที่เหลือว่างมีน้อย จึงจับคู่ตามตารางใน board/PINMAP.md
+// ขาที่เหลือว่างมีน้อย จึงจับคู่ตามตารางใน board/README.md
 #define TRIG_PIN 14
 #define ECHO_PIN 21               // 5V จาก HC-SR04 ต้องผ่าน divider 10k+10k ก่อนเข้าขานี้
 #if !FAN_ON_NODE
@@ -68,7 +72,9 @@
 
 // ถือว่า "ข้อมูล node ยังสด" ภายในเวลานี้ ใช้ทั้งตอนตัดสินพัดลม (เวอร์ชัน 1)
 // และตอนเติมค่าเซนเซอร์ลงแถวของ gateway
-#define NODE_TIMEOUT_MS (10UL * 1000UL)
+// 15 s = 3 รอบส่งของ node (SAMPLE_INTERVAL_MS 5000) — เผื่อแพ็กเก็ตหาย 1-2 รอบ
+// ไม่ให้พัดลมถูกตัดสินว่า "node หาย" ทั้งที่แค่ส่งถี่น้อยลง
+#define NODE_TIMEOUT_MS (15UL * 1000UL)
 
 // ---------- ตรรกะพัดลม (เวอร์ชัน 1 เท่านั้น: อยู่บน gateway จึงตอบสนองได้ทันที) ----------
 #if !FAN_ON_NODE
@@ -81,8 +87,19 @@
 
 // ---------- จังหวะงาน ----------
 #define CONTROL_INTERVAL_MS 200
-#define GATEWAY_ROW_MS 2000
-#define AI_INTERVAL_MS 4000
+#define COMPACT_TICK_MS 1000  // task compact ตื่นมาดูทุก 1 s แต่ทำงานจริงเมื่อขึ้นนาทีใหม่
+/*
+ * เพดานเวลาของแถว gateway (heartbeat) — ไม่ใช่รอบส่งปกติแล้ว
+ * ส่งเพิ่มทันทีเมื่อ person/fan/estop/servo/ระยะเปลี่ยนเกิน deadband (ดูด้านล่าง)
+ */
+#define GATEWAY_ROW_MS (30UL * 1000UL)
+/*
+ * ภาพที่ส่งให้ AI: เดิมทุก 4 s คุณภาพ JPEG 80 (base64 ~20-30 KB/เฟรม)
+ *   AI_INTERVAL_MS 5000 -> 4 เฟรม/ชุด 20 s (โหวตยังพอ) และแย่งแบนด์วิดท์กับ upload นổอยลง
+ *   AI_JPEG_QUALITY 60 -> ไฟล์เล็กลงราว 35-45% ที่ QVGA, YOLO ยังตรวจคนได้ปกติ
+ */
+#define AI_INTERVAL_MS 5000
+#define AI_JPEG_QUALITY 60
 #define PERSON_CM 80.0f
 
 /*
@@ -110,13 +127,79 @@
 #define SPOOL_MINUTE_SLOTS 24                       // จำนวนนาทีที่จำใน RAM
 
 /*
+ * ---------- รวมแถวเป็นชุดก่อนส่งขึ้น cloud (ทำความเร็วขา board -> cloud) ----------
+ * เดิม 1 แถว = 1 ไฟล์ใน LittleFS + 1 HTTP POST ที่ต่อ TCP ใหม่ทุกครั้ง
+ *   node ส่งทุก 2 s + gateway เขียนแถวทุก 2 s = ~1 งาน/วินาที ซึ่งมากกว่าที่
+ *   ลิงก์ส่งได้จริง งานจึงค้างใน spool มากขึ้นเรื่อย ๆ
+ * ใหม่: ดองแถวใน RAM แล้วเขียนเป็นไฟล์เดียว ยิงเป็น {"rows":[...]} ครั้งเดียว
+ *   (cloud/app.py รองรับ {"rows":[...]} อยู่แล้ว) พร้อมเปิด keep-alive
+ *   -> จำนวนไฟล์และจำนวน request ลดลง ~90%
+ * ชุดหนึ่งต้องอยู่ภายในนาทีเดียวกันเสมอ (นาทีใหม่ = เทชุดเดิมก่อน)
+ */
+#ifndef ROW_BATCH_MAX
+#define ROW_BATCH_MAX 16          // จำนวนแถวสูงสุดต่อ 1 ไฟล์/1 POST
+#endif
+#ifndef ROW_BATCH_BYTES
+#define ROW_BATCH_BYTES 2500      // ไบต์สูงสุดของแถวในชุดเดียว
+#endif
+#ifndef ROW_BATCH_MAX_MS
+#define ROW_BATCH_MAX_MS 4000UL   // ดองนานสุดก่อนยิง แม้ยังไม่ครบจำนวน
+#endif
+#ifndef UPLOAD_WAKE_MS
+#define UPLOAD_WAKE_MS 250UL      // คาบที่ task net ตื่นมาดูงานค้าง (เดิม 1000 ms)
+#endif
+#ifndef UPLOAD_HTTP_REUSE
+#define UPLOAD_HTTP_REUSE 1       // 1 = ต่อ TCP ค้างไว้ ไม่ต้อง handshake ทุก POST
+#endif
+
+/*
+ * ---------- ถอยหลังเมื่อส่งไม่สำเร็จ (exponential backoff) ----------
+ * เดิมส่งพลาดแล้วลองใหม่ทุก 250 ms = สร้าง connection ซ้ำ ~4 ครั้ง/วินาที
+ * จน cloud/แบนด์วิดท์ยิ่งหนัก (และงานก็ไม่ขึ้นอยู่ดี)
+ * ใหม่: พลาด -> 1, 2, 4, 8, 16, 30, 30 ... วินาที (เพดาน UPLOAD_BACKOFF_MAX_MS)
+ *   สำเร็จหรือเน็ตกลับมา = รีเซ็ตทันที งานยังอยู่ใน flash ไม่หาย междуรอ
+ */
+#ifndef UPLOAD_BACKOFF_MIN_MS
+#define UPLOAD_BACKOFF_MIN_MS 1000UL
+#endif
+#ifndef UPLOAD_BACKOFF_MAX_MS
+#define UPLOAD_BACKOFF_MAX_MS 30000UL
+#endif
+
+/*
+ * ---------- deadband: ส่งแถวเมื่อค่า "เปลี่ยนพอ" ----------
+ * เดิมเขียนแถวทุก 2 s แม้อากาศนิ่ง ทำให้ข้อมูลซ้ำเดิมขึ้น cloud ทุกครั้ง
+ * ตอนนี้ส่งเมื่อค่าเปลี่ยนเกินเกณฑ์ หรืออย่างช้านาทีละ 1 แถว (heartbeat)
+ * ใช้กับ: แถวของ node (t/h/g/l) และแถวของ gateway (person/fan/estop/servo/dist)
+ * ผลคือตอนไม่มีอะไรเกิดขึ้น แถวลดจาก ~60/นาที เหลือ ~3/นาที
+ */
+#ifndef DEADBAND_TEMP
+#define DEADBAND_TEMP 0.3f     // °C
+#endif
+#ifndef DEADBAND_HUM
+#define DEADBAND_HUM 1.0f      // %RH
+#endif
+#ifndef DEADBAND_GAS
+#define DEADBAND_GAS 10.0f     // ppm
+#endif
+#ifndef DEADBAND_LUX
+#define DEADBAND_LUX 10.0f     // lx
+#endif
+#ifndef DEADBAND_DIST_CM
+#define DEADBAND_DIST_CM 5.0f  // cm (HC-SR04)
+#endif
+#ifndef NODE_ROW_MS
+#define NODE_ROW_MS 60000UL    // เพดาน: อย่างน้อยนาทีละ 1 แถวต่อ node
+#endif
+
+/*
  * ---------- กล้อง OV7670 ----------
  * WEARWISE_CAMERA 0 = ปิดกล้อง (ระบบยังทำงานได้ แต่ M4 closed loop จะไม่มี)
  *
  * OV7670 ไม่มี JPEG encoder จึงตั้ง pixel format เป็น RGB565 แล้วให้
  * frame2jpg() แปลงก่อนส่งให้ AI ฝั่ง server
  *
- * ขาชุดนี้คัดลอกมาจากกล่องที่ทดสอบผ่านแล้วใน testmodul/camconlor_final.md
+ * ขาชุดนี้คัดลอกมาจากกล่องที่ทดสอบผ่านแล้วใน for_test_board/testmodul/camconlor_final.md
  * ตรงกับสายจริงในกล่อง ห้ามแก้ปนกับขา HC-SR04/รีเลย์/servo
  */
 #define WEARWISE_CAMERA 1

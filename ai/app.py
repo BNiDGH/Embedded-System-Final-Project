@@ -9,6 +9,7 @@ gateway เอาไปแปลงเป็นมุม servo จึงเป�
 รัน:  uvicorn app:app --host 0.0.0.0 --port 8001
 """
 import base64
+import sys
 import time
 from typing import Optional
 
@@ -20,6 +21,12 @@ from pydantic import BaseModel
 import config
 from detector import PersonDetector
 from garment import GarmentClassifier
+
+try:  # คอนโซล/log ของ Windows เป็น cp874 พิมพ์ภาษาไทยไม่ได้
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 
 app = FastAPI(title="WearWise AI")
 detector = PersonDetector()

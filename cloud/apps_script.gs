@@ -85,6 +85,29 @@ function readRows_(name, requestedLimit) {
 }
 
 /**
+ * ลบแถวทดสอบที่ node_id = DIAG ออกจากแท็บ raw/events
+ * ใช้ครั้งเดียว: เลือกฟังก์ชันนี้แล้วกด Run — ไม่ต้อง Deploy เวอร์ชันใหม่
+ * (เว็บแอปที่ deploy ไว้ยังใช้โค้ดเดิม อันนี้รันจากในเอดิเตอร์เท่านั้น)
+ */
+function purgeDiagRows() {
+  ['raw', 'events'].forEach(function (name) {
+    var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
+    var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+    var sh = ss.getSheetByName(name);
+    if (!sh || sh.getLastRow() < 2) return;
+    var idCol = COLS[name].indexOf('node_id') + 1;
+    var removed = 0;
+    for (var r = sh.getLastRow(); r >= 2; r--) {
+      if (String(sh.getRange(r, idCol).getValue()).trim() === 'DIAG') {
+        sh.deleteRow(r);
+        removed++;
+      }
+    }
+    Logger.log(name + ': ลบ ' + removed + ' แถว');
+  });
+}
+
+/**
  * ลบแถวที่ซ้ำทั้งแถว (ใช้เมื่อเคยส่งซ้ำ) — เลือกฟังก์ชันนี้แล้วกด Run ครั้งเดียว
  */
 function removeDuplicateRows() {

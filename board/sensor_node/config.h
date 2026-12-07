@@ -78,9 +78,12 @@
  *
  * ต้องตั้งให้ตรงกับ gateway/config.h ของบอร์ดคู่กัน (PlatformIO เลือกด้วย env
  * node_fan/gateway_fan, Arduino IDE ให้แก้ค่านี้ทั้งสองไฟล์)
+ *
+ * ค่าเริ่มต้น = 1 เพราะชุดสุดท้ายใช้พัดลม 5V ผ่านรีเลย์ KY-019 ที่ GPIO 25
+ * (ไม่ใช้โมดูล MOS) — ถ้าใช้รีเลย์บน gateway GPIO 47 ให้แก้เป็น 0 ทั้งสองไฟล์
  */
 #ifndef FAN_ON_NODE
-#define FAN_ON_NODE 0
+#define FAN_ON_NODE 1
 #endif
 
 #if FAN_ON_NODE
@@ -98,7 +101,11 @@
 #endif
 
 // ---------- จังหวะการทำงาน ----------
-#define SAMPLE_INTERVAL_MS 2000
+/*
+ * 5 s ต่อรอบ (เดิม 2 s): ลดจำนวนแถวที่ต้องส่งขึ้น cloud ~2.5 เท่าโดยยังเห็น
+ * การเปลี่ยนแปลงของอากาศได้ทัน (DHT22 เองก็อัปเดตช้า ~2 s อยู่แล้ว)
+ */
+#define SAMPLE_INTERVAL_MS 5000
 #define ACK_TIMEOUT_MS 150
 #define TX_RETRY_MAX 5
 #define TX_QUEUE_LEN 24
@@ -106,3 +113,14 @@
 // 0 = ทำงานต่อเนื่อง (ค่าเริ่มต้น) / > 0 = ตื่นมาอ่าน-ส่ง-หลับ (โหมดประหยัดไฟ)
 // ถ้าเปิดโหมดหลับ ต้องวัดกระแสจริงและรายงานในเล่มด้วย (E3)
 #define DEEP_SLEEP_S 0
+
+/*
+ * ---------- deadband (ใช้กับ NODE_UPLOAD 2 เท่านั้น) ----------
+ * ส่งแถวขึ้น cloud เฉพาะเมื่อค่าเปลี่ยนเกินเกณฑ์ หรือครบ NODE_ROW_MS
+ * (โหมด 1 ส่งผ่าน ESP-NOW ทุก SAMPLE_INTERVAL_MS แล้วให้ gateway กรอง deadband เอง)
+ */
+#define DEADBAND_TEMP 0.3f
+#define DEADBAND_HUM 1.0f
+#define DEADBAND_GAS 10.0f
+#define DEADBAND_LUX 10.0f
+#define NODE_ROW_MS 60000UL  // เพดาน: อย่างน้อยนาทีละ 1 แถว
