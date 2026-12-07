@@ -53,7 +53,7 @@ docs/             ต้นฉบับรายงาน (markdown/รูป/�
 
 - **พัดลมใช้รีเลย์ KY-019 (5V 1 ช่อง) บน node GPIO 25** — ไม่ใช้โมดูล MOS/IRF520
 - **ไฟ 5V มาจากแบต 18650 ผ่าน MT3608** (บูสต์เป็น 5.0V) แทนบอร์ดพาวเวอร์แบงก์
-- servo ไม่บังคับ (ถ้าไม่มี ปล่อย GPIO 40 ว่าง)
+- ชุดที่ส่งไม่มี servo — กล้องยึดนิ่ง (โค้ดยังรองรับ servo ที่ GPIO 40 แต่ปล่อยว่าง)
 
 ตาราง BOM ละเอียด ผังขา และ netlist อยู่ใน [`board/README.md`](board/README.md)
 
@@ -112,7 +112,7 @@ docker compose down -v           # หยุด + ล้าง SQLite
 ### 4. ตรวจว่าไหลครบ
 
 - dashboard ขึ้น "gateway ออนไลน์" และมีแถวใหม่เมื่อค่าเปลี่ยน หรืออย่างน้อยทุก 30 วินาที (deadband)
-- เดินผ่านหน้า HC-SR04 → servo หมุนตามผล AI (ถ้าติด servo) และมี event `ai → servo`
+- เดินผ่านหน้า HC-SR04 → AI ตรวจจับคนแล้วนับการหยิบ และมี event `ai → pick`
 - ความชื้น ≥75% หรือก๊าซ ≥450 → พัดลมเปิด + event `พัดลม`
 - กดหยุดฉุกเฉิน → gateway ปิดพัดลมทันที
 
@@ -178,7 +178,7 @@ POST /ai/aim
 → {"found":true,"label":"เสื้อยืดสีขาว","confidence":0.71,"x_norm":0.62,"ai_ms":96.2}
 ```
 
-gateway แปลง `x_norm` เป็นมุม `20 + x_norm × 140` องศา (จำกัด 20°–160°)
+gateway คำนวณมุมแนะนำจาก `x_norm` (`20 + x_norm × 140` จำกัด 20°–160°) — ชุดที่ส่งไม่มี servo จึงเก็บเป็นค่าประกอบ
 
 **dashboard → cloud**: `GET /api/state`, `POST /api/estop`, `POST /api/reset`
 
@@ -223,12 +223,12 @@ gateway แปลง `x_norm` เป็นมุม `20 + x_norm × 140` อง�
 | ข้อ | หลักฐานในโค้ด |
 |---|---|
 | M1 | `board/README.md` ผังขา: node 3 ชนิด, gateway 2 ชนิด |
-| M2 | พัดลม (KY-019) + servo (ถ้าติดตั้ง) |
+| M2 | พัดลม 5V ผ่านรีเลย์ KY-019 (node GPIO 25) |
 | M3 | ESP-NOW ระหว่าง node กับ gateway |
-| M4 | OV7670 → `/ai/aim` → `x_norm` → มุม servo |
+| M4 | OV7670 → `/ai/aim` → ผล AI ตัดสินการนับหยิบ |
 | M5 | ทุกแถวขึ้น `/cloud/rows` → Sheets/SQLite + dashboard |
 | M6 | cloud ส่ง Discord ตาม `NOTIFY_KINDS` |
-| M7 | E-stop, servo limit, fan max-on, node timeout, ไม่มีไฟบ้าน |
+| M7 | E-stop, fan max-on, node timeout, ไม่มีไฟบ้าน |
 | M8 | แยกโฟลเดอร์ชัด + เอกสาร 1 ไฟล์ต่อชั้น |
 | E1 | FreeRTOS 3 task (node) / 5 task (gateway: rx, control, ai, net, compact) |
 | E2 | ISR ของ HC-SR04 แล้วประมวลผลใน task |
