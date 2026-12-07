@@ -25,3 +25,7 @@ board/.pio/
 
 .DS_Store
 Thumbs.db
+
+# สคริปต์รันแบบบอร์ดจำลอง (ใช้เฉพาะในเครื่อง ไม่ต้องขึ้น git)
+runmoke.py
+how_it_work/
