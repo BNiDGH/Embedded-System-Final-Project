@@ -93,7 +93,7 @@ GPIO 2 ผ่าน R 220–330 Ω ไป GND
 | รูปแบบการกะพริบ | ความหมาย |
 |---|---|
 | ติด 100 ms / ดับ 300 ms | ยังต่อ Wi-Fi ไม่ได้ |
-| กะพริบ 3 ครั้งแล้วหยุด | Wi-Fi ได้ แต่ `esp_now_init()` ล้มเหลว |
+| กะพริบสั้น 3 ครั้งซ้ำทุก 2 วินาที | Wi-Fi ได้ แต่ `esp_now_init()` ล้มเหลว |
 | สั้น 50 ms ทุก 2 วินาที | ปกติ |
 
 ### 2.5 สรุปขา gateway ที่ใช้จริง
@@ -104,6 +104,7 @@ GPIO 2 ผ่าน R 220–330 Ω ไป GND
 | HC-SR04 TRIG / ECHO | 14 / 21 (ผ่าน divider) |
 | Servo (ถ้ามี) | 40 |
 | LED สถานะ | 2 |
+| RGB ตรึง LOW หลัง `esp_camera_init` | 38, 48 |
 | รีเลย์พัดลม (เฉพาะโหมด `FAN_ON_NODE 0`, ไม่ใช้ในชุดนี้) | 47 |
 
 **ห้ามใช้บน ESP32-S3:** 26–32 (flash), 33–37 (PSRAM octal), 19–20 (USB), 0/3/45/46 (strapping),
@@ -183,6 +184,9 @@ GPIO 25 ─────────────────── `S` KY-019    
 | BH1750 SDA / SCL | 21 / 22 |
 | รีเลย์ KY-019 `S` | 25 |
 | LED สถานะ | 2 |
+
+LED สถานะ (GPIO 2) กระพริบสลับทุก 1 วินาที และเร็วขึ้นเป็นทุก 200 ms ขณะที่ ack
+จาก gateway บอกว่าหยุดฉุกเฉินอยู่ — ไม่ได้ใช้บอกสถานะ Wi-Fi (จุดนี้ gateway เป็นคนบอก)
 
 **ห้ามใช้บน ESP32:** 6–11 (SPI flash), 34–39 เป็น input-only, 0/12/15 (strapping), 1/3 (UART0)
 
@@ -279,7 +283,8 @@ GPIO 25 ─────────────────── `S` KY-019    
 | `MQ135_R0_KOHM` | `sensor_node/config.h` | ค่าหลังคาลิเบรตในอากาศสะอาด |
 | `WEARWISE_CAMERA` | `gateway/config.h` | 1 (หรือ 0 ถ้าไม่ใช้กล้อง) |
 | `SERVO_PIN` | `gateway/config.h` | 40 (ปล่อยว่างได้ถ้าไม่มี servo) |
-| `WIFI_SSID/PASS`, `CLOUD_URL`, `AI_URL`, `API_TOKEN` | `*/secrets.h` (gitignore) | ตามเครื่องที่รัน cloud/AI |
+| `WIFI_SSID/PASS`, `CLOUD_URL`, `AI_URL`, `API_TOKEN` | `gateway/secrets.h` (gitignore) | คัดลอกจาก `gateway/secrets.h.example` ตามเครื่องที่รัน cloud/AI |
+| `WIFI_SSID/PASS`, `CLOUD_URL`, `API_TOKEN` | `sensor_node/secrets.h` (gitignore) | คัดลอกจาก `sensor_node/secrets.h.example` — ใช้เมื่อ `NODE_UPLOAD` ≠ 0 · node ไม่มี `AI_URL` (ไม่ยิง AI) |
 
 ---
 
@@ -293,20 +298,27 @@ GPIO 25 ─────────────────── `S` KY-019    
 | node | **ESP32 Dev Module** | |
 
 ไลบรารี: gateway = ArduinoJson 6.x, ESP32Servo, esp32-camera; node = DHT sensor library +
-Adafruit Unified Sensor, BH1750
+Adafruit Unified Sensor, BH1750, **ArduinoJson 6.x** (ใช้ในโหมด `NODE_UPLOAD 2` ที่ POST
+แถวขึ้น cloud เอง)
 
 ### PlatformIO (ไม่ต้องใช้ Arduino IDE)
 
 ```bash
 cd board
-pio run -c pio-node.ini                 # คอมไพล์ node
-pio run -c pio-gateway.ini              # คอมไพล์ gateway
-pio run -c pio-gateway.ini -t upload
+pio run -c pio-gateway.ini -e gateway_fan             # คอมไพล์ gateway (ชุดสุดท้าย)
+pio run -c pio-node.ini    -e node_fan                # คอมไพล์ node (ชุดสุดท้าย)
+pio run -c pio-gateway.ini -e gateway_fan -t upload   # อัปโหลด (ต้องมี secrets.h)
+pio run -c pio-node.ini    -e node_fan    -t upload
 pio device monitor -b 115200
 ```
 
+แต่ละไฟล์ `.ini` มี 2 env (`gateway`/`gateway_fan`, `node`/`node_fan`) จึง**ต้องระบุ `-e`
+ทุกครั้ง** — ถ้าไม่ระบุ PlatformIO จะคอมไพล์ทั้งสอง env และ `-t upload` จะอัปโหลดทั้งคู่
+env ที่ไม่มี `_fan` คือเวอร์ชัน 1 (พัดลมบน gateway GPIO 47) · `pio device monitor` ไม่รับ `-c`
+(ต่างจาก `pio run`)
+
 ลำดับอัปโหลด: **gateway ก่อน** → จดช่อง Wi-Fi ที่ Serial ปริ๊นต์ → ใส่ `NODE_CHANNEL`
-ของ node → อัปโหลด node
+ของ node (ข้ามได้ถ้าใช้ `NODE_UPLOAD 1` ซึ่งเป็นค่าเริ่มต้น) → อัปโหลด node
 
 สเก็ตช์ตรวจสาย (ไม่ใช่เฟิร์มแวร์จริง) อยู่ใน [`../for_test_board/`](../for_test_board/README.md)
 
